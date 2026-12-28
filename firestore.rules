@@ -1,0 +1,320 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Biblia Pura (Offline-First Android App)
+// ===============================================================
+//
+// All personal study data is strictly owner-only and scoped under
+// the virtual path `users/{uid}/...`, where `{uid}` MUST equal
+// `request.auth.uid`. The root document `users/{uid}` is never read
+// or written by the client and remains denied by default.
+//
+// Synchronization uses `.set(data, SetOptions.merge())` with
+// deterministic Last-Write-Wins (LWW) conflict resolution on client
+// epoch-millisecond `updatedAt` timestamps and tombstone soft deletes
+// via optional nullable `deletedAt`. Because offline mutations may be
+// pushed hours or days later and re-favorites / highlight color
+// changes / note edits upsert via SQLite `CONFLICT_REPLACE`, `createdAt`
+// is validated as a bounded epoch-millisecond integer rather than
+// locked to `request.time` or immutable on update.
+//
+// Collection: users/{uid}/favorites/{docId}
+// Document ID: "{bookId}_{chapter}_{verse}" (e.g., "43_3_16")
+// Fields:
+//   - verseKey: string (required, immutable, 5..10 chars, "{bookId}:{chapter}:{verse}")
+//   - bookId: int (required, immutable, 1..66)
+//   - chapter: int (required, immutable, 1..150)
+//   - verse: int (required, immutable, 1..176)
+//   - createdAt: int (required, epoch millis 0..9999999999999)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//   - deletedAt: int | null (optional/nullable, epoch millis 1..9999999999999 when non-null)
+//
+// Collection: users/{uid}/highlights/{docId}
+// Document ID: "{bookId}_{chapter}_{verse}" (e.g., "43_3_16")
+// Fields:
+//   - verseKey: string (required, immutable, 5..10 chars, "{bookId}:{chapter}:{verse}")
+//   - bookId: int (required, immutable, 1..66)
+//   - chapter: int (required, immutable, 1..150)
+//   - verse: int (required, immutable, 1..176)
+//   - colorKey: string (required, enum: 'amber', 'sage', 'sky', 'rose', 'lavender')
+//   - createdAt: int (required, epoch millis 0..9999999999999)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//   - deletedAt: int | null (optional/nullable, epoch millis 1..9999999999999 when non-null)
+//
+// Collection: users/{uid}/notes/{noteId}
+// Document ID: note.id (client-generated UUID string, 1..128 chars)
+// Fields:
+//   - id: string (required, immutable, 1..128 chars, must equal noteId)
+//   - verseKey: string (required, immutable, 5..10 chars, "{bookId}:{chapter}:{verse}")
+//   - bookId: int (required, immutable, 1..66)
+//   - chapter: int (required, immutable, 1..150)
+//   - verse: int (required, immutable, 1..176)
+//   - content: string (required, <= 5000 chars; >= 1 char when not soft-deleted)
+//   - createdAt: int (required, epoch millis 0..9999999999999)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//   - deletedAt: int | null (optional/nullable, epoch millis 1..9999999999999 when non-null)
+//
+// Document: users/{uid}/preferences/reading
+// Document ID: literal "reading" (singleton document per user)
+// Fields:
+//   - bookId: int (required, 1..66)
+//   - chapter: int (required, 1..150)
+//   - verse: int (required, 1..176)
+//   - fontSizeSp: number (required, 14..28)
+//   - themeKey: string (required, enum: 'light', 'sepia', 'dark')
+//   - showManuscriptNotes: bool (required)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the caller owns the user-scoped path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the incoming document contains all required keys
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the incoming document contains no extraneous keys
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields are not modified or removed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate canonical Bible coordinates (66 books, max 150 chapters, max 176 verses)
+    function isValidBookId(value) {
+      return value is int && value >= 1 && value <= 66;
+    }
+
+    function isValidChapter(value) {
+      return value is int && value >= 1 && value <= 150;
+    }
+
+    function isValidVerse(value) {
+      return value is int && value >= 1 && value <= 176;
+    }
+
+    function isValidVerseCoords(data) {
+      return isValidBookId(data.bookId) &&
+             isValidChapter(data.chapter) &&
+             isValidVerse(data.verse);
+    }
+
+    // Canonical verseKey ("{bookId}:{chapter}:{verse}") and docId ("{bookId}_{chapter}_{verse}")
+    function expectedVerseKey(data) {
+      return string(data.bookId) + ':' + string(data.chapter) + ':' + string(data.verse);
+    }
+
+    function expectedVerseDocId(data) {
+      return string(data.bookId) + '_' + string(data.chapter) + '_' + string(data.verse);
+    }
+
+    function isValidVerseKey(data) {
+      return data.verseKey is string &&
+             data.verseKey.size() >= 5 &&
+             data.verseKey.size() <= 10 &&
+             data.verseKey == expectedVerseKey(data);
+    }
+
+    function isValidVerseDocId(docId, data) {
+      return docId is string &&
+             docId.size() >= 5 &&
+             docId.size() <= 10 &&
+             docId == expectedVerseDocId(data);
+    }
+
+    // Bounded non-negative epoch milliseconds (0 up to year 2286)
+    function isValidEpochMillis(value) {
+      return value is int && value >= 0 && value <= 9999999999999;
+    }
+
+    // Bounded positive epoch milliseconds for active soft-delete tombstones
+    function isValidPositiveEpochMillis(value) {
+      return value is int && value > 0 && value <= 9999999999999;
+    }
+
+    // Optional/nullable soft-delete tombstone timestamp (guards against missing-key traps)
+    function isValidOptionalDeletedAt(data) {
+      return !('deletedAt' in data) ||
+             data.deletedAt == null ||
+             isValidPositiveEpochMillis(data.deletedAt);
+    }
+
+    function isSoftDeleted(data) {
+      return ('deletedAt' in data) && data.deletedAt != null;
+    }
+
+    function isValidHighlightColor(colorKey) {
+      return colorKey is string &&
+             colorKey in ['amber', 'sage', 'sky', 'rose', 'lavender'];
+    }
+
+    function isValidReadingTheme(themeKey) {
+      return themeKey is string &&
+             themeKey in ['light', 'sepia', 'dark'];
+    }
+
+    function isValidFontSize(fontSizeSp) {
+      return fontSizeSp is number &&
+             fontSizeSp >= 14 &&
+             fontSizeSp <= 28;
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidFavorite(docId, data) {
+      return hasOnlyAllowedFields([
+               'verseKey', 'bookId', 'chapter', 'verse',
+               'createdAt', 'updatedAt', 'deletedAt'
+             ]) &&
+             hasRequiredFields([
+               'verseKey', 'bookId', 'chapter', 'verse',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidVerseCoords(data) &&
+             isValidVerseKey(data) &&
+             isValidVerseDocId(docId, data) &&
+             isValidEpochMillis(data.createdAt) &&
+             isValidEpochMillis(data.updatedAt) &&
+             isValidOptionalDeletedAt(data);
+    }
+
+    function isValidHighlight(docId, data) {
+      return hasOnlyAllowedFields([
+               'verseKey', 'bookId', 'chapter', 'verse',
+               'colorKey', 'createdAt', 'updatedAt', 'deletedAt'
+             ]) &&
+             hasRequiredFields([
+               'verseKey', 'bookId', 'chapter', 'verse',
+               'colorKey', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidVerseCoords(data) &&
+             isValidVerseKey(data) &&
+             isValidVerseDocId(docId, data) &&
+             isValidHighlightColor(data.colorKey) &&
+             isValidEpochMillis(data.createdAt) &&
+             isValidEpochMillis(data.updatedAt) &&
+             isValidOptionalDeletedAt(data);
+    }
+
+    function isValidNote(noteId, data) {
+      return hasOnlyAllowedFields([
+               'id', 'verseKey', 'bookId', 'chapter', 'verse',
+               'content', 'createdAt', 'updatedAt', 'deletedAt'
+             ]) &&
+             hasRequiredFields([
+               'id', 'verseKey', 'bookId', 'chapter', 'verse',
+               'content', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string &&
+             data.id.size() >= 1 &&
+             data.id.size() <= 128 &&
+             data.id == noteId &&
+             isValidVerseCoords(data) &&
+             isValidVerseKey(data) &&
+             isValidEpochMillis(data.createdAt) &&
+             isValidEpochMillis(data.updatedAt) &&
+             isValidOptionalDeletedAt(data) &&
+             data.content is string &&
+             data.content.size() <= 5000 &&
+             (isSoftDeleted(data) || data.content.size() >= 1);
+    }
+
+    function isValidReadingPreferences(data) {
+      return hasOnlyAllowedFields([
+               'bookId', 'chapter', 'verse',
+               'fontSizeSp', 'themeKey', 'showManuscriptNotes',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'bookId', 'chapter', 'verse',
+               'fontSizeSp', 'themeKey', 'showManuscriptNotes',
+               'updatedAt'
+             ]) &&
+             isValidVerseCoords(data) &&
+             isValidFontSize(data.fontSizeSp) &&
+             isValidReadingTheme(data.themeKey) &&
+             data.showManuscriptNotes is bool &&
+             isValidEpochMillis(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Default Deny Everything
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // User-Scoped Personal Study Collections (Strictly Owner-Only)
+    // ===============================================================
+
+    match /users/{uid} {
+      // Root user document is unused by the app and remains denied.
+
+      // Favorite verses (docId == "{bookId}_{chapter}_{verse}")
+      match /favorites/{docId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidFavorite(docId, request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidFavorite(docId, request.resource.data) &&
+                         areImmutableFieldsUnchanged(['verseKey', 'bookId', 'chapter', 'verse']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Highlighted verses (docId == "{bookId}_{chapter}_{verse}")
+      match /highlights/{docId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidHighlight(docId, request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidHighlight(docId, request.resource.data) &&
+                         areImmutableFieldsUnchanged(['verseKey', 'bookId', 'chapter', 'verse']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Personal study notes (noteId == data.id)
+      match /notes/{noteId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidNote(noteId, request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidNote(noteId, request.resource.data) &&
+                         areImmutableFieldsUnchanged(['id', 'verseKey', 'bookId', 'chapter', 'verse']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Singleton reading preferences document
+      match /preferences/reading {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidReadingPreferences(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidReadingPreferences(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+    }
+  }
+}
