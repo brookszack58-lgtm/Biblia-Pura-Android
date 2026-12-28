@@ -288,6 +288,7 @@ class CloudSyncEngine(
                 val remoteUpdated = remotePref.getLong("updatedAt") ?: 0L
                 val localPrefs = userDb.getPreferences(uid)
                 if (remoteUpdated > localPrefs.updatedAt) {
+                    val remoteTheme = remotePref.getString("themeKey") ?: "light"
                     userDb.savePreferences(
                         ReadingPreferences(
                             ownerUid = uid,
@@ -295,7 +296,9 @@ class CloudSyncEngine(
                             chapter = (remotePref.getLong("chapter") ?: 1L).toInt(),
                             verse = (remotePref.getLong("verse") ?: 1L).toInt(),
                             fontSizeSp = (remotePref.getDouble("fontSizeSp") ?: 19.0).toFloat(),
-                            themeKey = remotePref.getString("themeKey") ?: "light",
+                            themeKey = remoteTheme,
+                            paletteKey = localPrefs.paletteKey,
+                            isDarkMode = remoteTheme == "dark",
                             showManuscriptNotes = remotePref.getBoolean("showManuscriptNotes") ?: true,
                             updatedAt = remoteUpdated,
                             syncState = SyncState.SYNCED.code,

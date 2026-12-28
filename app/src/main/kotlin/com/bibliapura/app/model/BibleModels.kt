@@ -2,8 +2,26 @@ package com.bibliapura.app.model
 
 import kotlinx.serialization.Serializable
 
+enum class AppPalette(
+    val key: String,
+    val label: String,
+    val subtitle: String,
+) {
+    ROYAL_SAPPHIRE("royal_sapphire", "Zafiro Real", "Azul cobalto y oro radiante"),
+    VIVID_EMERALD("vivid_emerald", "Esmeralda Viva", "Verde esmeralda y coral cálido"),
+    SUNSET_CORAL("sunset_coral", "Atardecer Coral", "Carmesí vivo y ámbar solar"),
+    MYSTIC_AMETHYST("mystic_amethyst", "Amatista Mística", "Violeta real y turquesa vivo"),
+    GOLDEN_AMBER("golden_amber", "Ámbar Solar", "Naranja dorado y verde océano"),
+    OCEAN_TEAL("ocean_teal", "Océano Turquesa", "Azul eléctrico y fucsia vivo"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): AppPalette = entries.firstOrNull { it.key == key } ?: ROYAL_SAPPHIRE
+    }
+}
+
 enum class ReadingTheme(val key: String, val label: String) {
-    LIGHT("light", "Pergamino"),
+    LIGHT("light", "Día"),
     SEPIA("sepia", "Sepia"),
     DARK("dark", "Noche"),
     ;
@@ -14,11 +32,11 @@ enum class ReadingTheme(val key: String, val label: String) {
 }
 
 enum class HighlightColor(val key: String, val label: String) {
-    AMBER("amber", "Ámbar"),
-    SAGE("sage", "Salvia"),
+    AMBER("amber", "Sol"),
+    SAGE("sage", "Menta"),
     SKY("sky", "Cielo"),
-    ROSE("rose", "Rosa"),
-    LAVENDER("lavender", "Lavanda"),
+    ROSE("rose", "Coral"),
+    LAVENDER("lavender", "Violeta"),
     ;
 
     companion object {
@@ -136,6 +154,8 @@ data class ReadingPreferences(
     val verse: Int = 1,
     val fontSizeSp: Float = 19f,
     val themeKey: String = ReadingTheme.LIGHT.key,
+    val paletteKey: String = AppPalette.ROYAL_SAPPHIRE.key,
+    val isDarkMode: Boolean = false,
     val showManuscriptNotes: Boolean = true,
     val updatedAt: Long = 0L,
     val syncState: Int = SyncState.SYNCED.code,

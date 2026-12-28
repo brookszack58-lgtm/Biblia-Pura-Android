@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -40,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.bibliapura.app.domain.BibleQueryParser
 import com.bibliapura.app.model.SearchResult
 import com.bibliapura.app.ui.BibliaUiState
+import com.bibliapura.app.ui.theme.LocalVisualTheme
 import com.bibliapura.app.ui.theme.ScriptureFontFamily
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -61,6 +65,13 @@ fun FastSearchScreen(
     onOpenResult: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onOpenLiveVoice: () -> Unit,
 ) {
+    val visualTheme = LocalVisualTheme.current
+    val heroColors = if (visualTheme.isDarkMode) {
+        visualTheme.spec.heroGradientDark
+    } else {
+        visualTheme.spec.heroGradientLight
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -74,7 +85,7 @@ fun FastSearchScreen(
             color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
-            text = "Cita directa («Jn 3:16», «Sal 23») o palabras clave en toda la Biblia",
+            text = "Cita directa («1 Juan 5:7», «Sal 23») o palabras clave en toda la Biblia",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -83,7 +94,7 @@ fun FastSearchScreen(
         OutlinedTextField(
             value = state.searchQuery,
             onValueChange = onQueryChange,
-            placeholder = { Text("Ej. Juan 3:16, Salmo 23, amor y paz…") },
+            placeholder = { Text("Ej. 1 Juan 5:7, Salmo 23, amor y paz…") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +125,6 @@ fun FastSearchScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Testament Filter Chips
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -155,67 +165,54 @@ fun FastSearchScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Direct Scripture Reference Jump Card
             val jump = state.directJumpPreview
             if (jump != null) {
                 item(key = "direct_jump") {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Brush.linearGradient(heroColors))
                             .clickable {
                                 onQuerySubmit(state.searchQuery)
                                 onOpenResult(jump.bookId, jump.chapter, jump.startVerse)
-                            },
+                            }
+                            .padding(16.dp),
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                val refLabel = buildString {
-                                    append("${jump.bookName} ${jump.chapter}")
-                                    if (jump.startVerse != null) {
-                                        append(":${jump.startVerse}")
-                                        if (jump.endVerse != null && jump.endVerse != jump.startVerse) {
-                                            append("–${jump.endVerse}")
-                                        }
-                                    }
-                                }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Ir directo a ${jump.formatReference()}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = Color.White,
+                            )
+                        }
+                        if (state.directJumpVerses.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            state.directJumpVerses.take(3).forEach { v ->
                                 Text(
-                                    text = "Ir directo a $refLabel",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    text = "${v.verse}. ${v.text}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color.White.copy(alpha = 0.95f),
+                                    maxLines = 3,
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                            if (state.directJumpVerses.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                state.directJumpVerses.take(3).forEach { v ->
-                                    Text(
-                                        text = "${v.verse}. ${v.text}",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 3,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                }
-                            } else {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Toca para abrir el capítulo (si el versículo fue omitido por crítica textual, verás la nota de manuscritos).",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
                             }
+                        } else {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Toca para abrir el capítulo (si el versículo fue omitido por crítica textual, verás la nota de manuscritos).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.9f),
+                            )
                         }
                     }
                 }

@@ -20,16 +20,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Verified
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +48,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -56,6 +62,7 @@ import com.bibliapura.app.model.HighlightColor
 import com.bibliapura.app.model.OmittedNote
 import com.bibliapura.app.model.Verse
 import com.bibliapura.app.ui.BibliaUiState
+import com.bibliapura.app.ui.theme.LocalVisualTheme
 import com.bibliapura.app.ui.theme.ScriptureFontFamily
 import com.bibliapura.app.ui.theme.toDisplayTint
 
@@ -65,6 +72,7 @@ fun ReaderScreen(
     onOpenBookPicker: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onToggleDarkMode: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onSelectVerse: (Verse) -> Unit,
@@ -74,6 +82,12 @@ fun ReaderScreen(
 ) {
     val listState = rememberLazyListState()
     val book = state.currentBook
+    val visualTheme = LocalVisualTheme.current
+    val heroColors = if (visualTheme.isDarkMode) {
+        visualTheme.spec.heroGradientDark
+    } else {
+        visualTheme.spec.heroGradientLight
+    }
 
     LaunchedEffect(book?.id, state.currentChapter, state.scrollToVerse) {
         val targetVerse = state.scrollToVerse
@@ -95,37 +109,36 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // Editorial Top Bar
+        // Vibrant Top Bar with 1-tap Night Mode & Palette Switcher
         Surface(
-            color = MaterialTheme.colorScheme.background,
-            tonalElevation = 0.dp,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.clickable(onClick = onOpenBookPicker),
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.horizontalGradient(heroColors))
+                        .clickable(onClick = onOpenBookPicker)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = if (book != null) "${book.name} ${state.currentChapter}" else "Biblia Pura",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = Color.White,
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Elegir libro y capítulo",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = Color.White,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -133,25 +146,44 @@ fun ReaderScreen(
 
                 Spacer(modifier = Modifier.weight(1f))
 
+                // 1-Tap Modo Noche Toggle
+                IconButton(onClick = onToggleDarkMode) {
+                    Icon(
+                        imageVector = if (state.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = if (state.isDarkMode) "Cambiar a modo día" else "Activar modo noche",
+                        tint = if (state.isDarkMode) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
+
+                // Vivid Color Palettes & Typography
+                IconButton(onClick = onOpenAppearance) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = "Paletas de colores y texto",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                // TTS Audio Read Aloud
                 IconButton(
                     onClick = if (state.voiceHardware.isSpeakingTts) onStopSpeaking else onReadChapterAloud,
                 ) {
                     Icon(
-                        imageVector = if (state.voiceHardware.isSpeakingTts) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                        imageVector = if (state.voiceHardware.isSpeakingTts) {
+                            Icons.Rounded.StopCircle
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        },
                         contentDescription = if (state.voiceHardware.isSpeakingTts) "Detener lectura" else "Escuchar capítulo",
                         tint = if (state.voiceHardware.isSpeakingTts) {
                             MaterialTheme.colorScheme.tertiary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    )
-                }
-
-                IconButton(onClick = onOpenAppearance) {
-                    Icon(
-                        imageVector = Icons.Rounded.TextFields,
-                        contentDescription = "Tema y tamaño de letra",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -169,54 +201,80 @@ fun ReaderScreen(
 
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Chapter Header
+            // Vibrant Gradient Chapter Hero Banner
             item(key = "header_${book?.id}_${state.currentChapter}") {
-                Column(modifier = Modifier.padding(bottom = 12.dp)) {
-                    if (book != null) {
-                        Text(
-                            text = "${book.category.uppercase()} · ${if (book.testament == "AT") "ANTIGUO TESTAMENTO" else "NUEVO TESTAMENTO"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "${book.name} ${state.currentChapter}",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        ) {
+                if (book != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Brush.linearGradient(heroColors))
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                    ) {
+                        Column {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Verified,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.22f),
+                                ) {
+                                    Text(
+                                        text = if (book.testament == "AT") "ANTIGUO TESTAMENTO" else "NUEVO TESTAMENTO",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
                                 Text(
-                                    text = "Texto Crítico fiel a manuscritos antiguos · Sin añadidos de copistas",
+                                    text = book.category,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = Color.White.copy(alpha = 0.88f),
                                 )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "${book.name} ${state.currentChapter}",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = Color.White,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.22f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Texto Crítico fiel a manuscritos antiguos · Sin añadidos",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White.copy(alpha = 0.95f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Omitted manuscript notes banner (for chapters like Juan 8 where 8:1-11 is omitted)
             if (state.preferences.showManuscriptNotes && state.chapterOmittedNotes.isNotEmpty()) {
                 items(
                     items = state.chapterOmittedNotes,
@@ -241,12 +299,12 @@ fun ReaderScreen(
                     isFavorite = isFav,
                     highlightColor = hlColor,
                     noteCount = verseNotes.size,
-                    readingTheme = state.readingTheme,
+                    isDarkMode = state.isDarkMode,
                     onClick = { onSelectVerse(verse) },
                 )
             }
 
-            // Previous / Next Chapter Navigation Footer
+            // Vibrant Chapter Navigation Footer
             item(key = "chapter_nav_footer") {
                 Spacer(modifier = Modifier.height(20.dp))
                 Row(
@@ -256,22 +314,31 @@ fun ReaderScreen(
                 ) {
                     OutlinedButton(
                         onClick = onPrevChapter,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
                         Icon(Icons.Rounded.ChevronLeft, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Anterior")
                     }
 
-                    Text(
-                        text = if (book != null) "${state.currentChapter} / ${book.chapterCount}" else "",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedButton(
-                        onClick = onNextChapter,
+                    Surface(
                         shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = if (book != null) "Cap. ${state.currentChapter} / ${book.chapterCount}" else "",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    Button(
+                        onClick = onNextChapter,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                        ),
                     ) {
                         Text("Siguiente")
                         Spacer(modifier = Modifier.width(4.dp))
@@ -290,28 +357,28 @@ private fun VerseRow(
     isFavorite: Boolean,
     highlightColor: HighlightColor?,
     noteCount: Int,
-    readingTheme: com.bibliapura.app.model.ReadingTheme,
+    isDarkMode: Boolean,
     onClick: () -> Unit,
 ) {
-    val bgColor = highlightColor?.toDisplayTint(readingTheme) ?: MaterialTheme.colorScheme.background
+    val bgColor = highlightColor?.toDisplayTint(isDarkMode) ?: Color.Transparent
     val primaryColor = MaterialTheme.colorScheme.primary
     val textColor = MaterialTheme.colorScheme.onBackground
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Text(
             text = buildAnnotatedString {
                 withStyle(
                     SpanStyle(
                         color = primaryColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (fontSizeSp * 0.68f).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (fontSizeSp * 0.70f).sp,
                         baselineShift = BaselineShift.Superscript,
                     ),
                 ) {
@@ -337,35 +404,51 @@ private fun VerseRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isFavorite) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bookmark,
-                            contentDescription = "Favorito",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = "Favorito",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bookmark,
+                                contentDescription = "Favorito",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Favorito",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                     }
                 }
                 if (noteCount > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.EditNote,
-                            contentDescription = "Notas",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = if (noteCount == 1) "1 nota" else "$noteCount notas",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = "Notas",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = if (noteCount == 1) "1 nota" else "$noteCount notas",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                     }
                 }
             }
@@ -376,7 +459,7 @@ private fun VerseRow(
 @Composable
 private fun OmittedManuscriptCard(note: OmittedNote) {
     Card(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
         ),
@@ -388,7 +471,7 @@ private fun OmittedManuscriptCard(note: OmittedNote) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.secondary),
                 )

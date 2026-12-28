@@ -8,10 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -20,14 +25,15 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +41,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -53,6 +62,7 @@ import com.bibliapura.app.ui.screens.ReadingAppearanceSheet
 import com.bibliapura.app.ui.screens.StudyHubScreen
 import com.bibliapura.app.ui.screens.VerseActionSheet
 import com.bibliapura.app.ui.theme.BibliaPuraTheme
+import com.bibliapura.app.ui.theme.LiveCoralEnd
 import com.bibliapura.app.ui.theme.LiveCrimson
 
 class MainActivity : ComponentActivity() {
@@ -96,30 +106,47 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
         }
     }
 
-    BibliaPuraTheme(readingTheme = state.readingTheme) {
+    BibliaPuraTheme(
+        palette = state.activePalette,
+        isDarkMode = state.isDarkMode,
+    ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
                 if (!state.isLoading) {
-                    ExtendedFloatingActionButton(
-                        onClick = { launchLiveVoice() },
-                        containerColor = LiveCrimson,
-                        contentColor = Color.White,
+                    Surface(
                         shape = RoundedCornerShape(28.dp),
-                        icon = {
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(28.dp))
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Brush.horizontalGradient(listOf(LiveCrimson, LiveCoralEnd)))
+                            .clickable { launchLiveVoice() },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = "Modo En Vivo",
+                                tint = Color.White,
                                 modifier = Modifier.size(22.dp),
                             )
-                        },
-                        text = { Text("En Vivo") },
-                    )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "En Vivo",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                            )
+                        }
+                    }
                 }
             },
             bottomBar = {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
                 ) {
                     MainTab.entries.forEach { tab ->
                         val icon = when (tab) {
@@ -133,6 +160,11 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
                             onClick = { viewModel.selectTab(tab) },
                             icon = { Icon(icon, contentDescription = tab.label) },
                             label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                         )
                     }
                 }
@@ -152,6 +184,7 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
                             onOpenBookPicker = { viewModel.setBookPickerOpen(true) },
                             onOpenSearch = { viewModel.selectTab(MainTab.SEARCH) },
                             onOpenAppearance = { viewModel.setAppearanceSheetOpen(true) },
+                            onToggleDarkMode = { viewModel.toggleDarkMode() },
                             onPrevChapter = { viewModel.goToPreviousChapter() },
                             onNextChapter = { viewModel.goToNextChapter() },
                             onSelectVerse = { viewModel.selectVerseForActions(it) },
@@ -203,10 +236,12 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
 
         if (state.isAppearanceSheetOpen) {
             ReadingAppearanceSheet(
-                currentTheme = state.readingTheme,
+                currentPalette = state.activePalette,
+                isDarkMode = state.isDarkMode,
                 fontSizeSp = state.preferences.fontSizeSp,
                 showManuscriptNotes = state.preferences.showManuscriptNotes,
-                onSelectTheme = { viewModel.updateTheme(it) },
+                onSelectPalette = { viewModel.selectPalette(it) },
+                onSetDarkMode = { viewModel.setDarkMode(it) },
                 onFontSizeChange = { viewModel.updateFontSize(it) },
                 onToggleManuscriptNotes = { viewModel.toggleManuscriptNotes(it) },
                 onDismiss = { viewModel.setAppearanceSheetOpen(false) },

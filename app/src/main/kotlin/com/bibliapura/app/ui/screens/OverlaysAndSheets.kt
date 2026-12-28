@@ -26,21 +26,27 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,25 +73,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bibliapura.app.domain.BibleQueryParser
+import com.bibliapura.app.model.AppPalette
 import com.bibliapura.app.model.Book
 import com.bibliapura.app.model.HighlightColor
-import com.bibliapura.app.model.ReadingTheme
 import com.bibliapura.app.model.SearchResult
 import com.bibliapura.app.model.Verse
 import com.bibliapura.app.ui.BibliaUiState
+import com.bibliapura.app.ui.theme.LiveCoralEnd
 import com.bibliapura.app.ui.theme.LiveCrimson
 import com.bibliapura.app.ui.theme.ScriptureFontFamily
+import com.bibliapura.app.ui.theme.toSpec
 import com.bibliapura.app.ui.theme.toSwatchColor
 
 /**
  * "En Vivo" real-time conversational voice assistant sheet.
- * Continuously listens while the user talks, transcribes live, parses Spanish spoken Bible
- * citations and topics in <5ms, and displays interactive verse cards with 1-tap jump & TTS.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +108,7 @@ fun LiveVoiceSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var typedPhrase by remember { mutableStateOf("") }
     val hw = state.voiceHardware
+    val liveBrush = Brush.horizontalGradient(listOf(LiveCrimson, LiveCoralEnd))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -113,19 +121,21 @@ fun LiveVoiceSheet(
                 .fillMaxHeight(0.86f)
                 .padding(horizontal = 18.dp),
         ) {
-            // Header with Live Pulse Indicator
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (hw.isLiveLoopActive) LiveCrimson else MaterialTheme.colorScheme.surfaceVariant,
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            if (hw.isLiveLoopActive) liveBrush else Brush.horizontalGradient(
+                                listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant),
+                            ),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
@@ -148,9 +158,8 @@ fun LiveVoiceSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Live Audio Waveform + Mic Toggle Card
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -167,7 +176,6 @@ fun LiveVoiceSheet(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Animated 9-bar audio visualizer driven by real microphone RMS dB
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +201,13 @@ fun LiveVoiceSheet(
                                     .height(animH)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(
-                                        if (hw.isLiveLoopActive) LiveCrimson else MaterialTheme.colorScheme.outline,
+                                        if (hw.isLiveLoopActive) {
+                                            Brush.verticalGradient(listOf(LiveCrimson, LiveCoralEnd))
+                                        } else {
+                                            Brush.verticalGradient(
+                                                listOf(MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.outline),
+                                            )
+                                        },
                                     ),
                             )
                         }
@@ -228,7 +242,6 @@ fun LiveVoiceSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Instant Live Results & Conversation Feed
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
@@ -261,9 +274,9 @@ fun LiveVoiceSheet(
                 if (state.liveVoiceFeed.isEmpty() && state.liveInstantPreview.isEmpty()) {
                     item(key = "voice_tips") {
                         Card(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -274,7 +287,7 @@ fun LiveVoiceSheet(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Ejemplos que entiende al instante:\n• «Búscame Juan tres dieciséis»\n• «Qué dice el Salmo veintitrés»\n• «Primera de Corintios trece del cuatro al ocho»\n• «Versículos sobre la paz y el perdón»\n• «Siguiente capítulo» o «Léelo en voz alta»",
+                                    text = "Ejemplos que entiende al instante:\n• «Búscame 1 Juan 5:7»\n• «Qué dice el Salmo veintitrés»\n• «Primera de Corintios trece del cuatro al ocho»\n• «Versículos sobre la paz y el perdón»\n• «Ábrelo», «Siguiente capítulo» o «Léelo en voz alta»",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -287,7 +300,7 @@ fun LiveVoiceSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -311,7 +324,7 @@ fun LiveVoiceSheet(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 event.alternateRefs.take(2).forEach { alt ->
-                                    androidx.compose.material3.AssistChip(
+                                    AssistChip(
                                         onClick = {
                                             onDismiss()
                                             onOpenPassage(alt.bookId, alt.chapter, alt.startVerse)
@@ -338,7 +351,6 @@ fun LiveVoiceSheet(
                 }
             }
 
-            // Conversational Text Fallback Bar (also lets users chat by typing anytime)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -348,7 +360,7 @@ fun LiveVoiceSheet(
                 OutlinedTextField(
                     value = typedPhrase,
                     onValueChange = { typedPhrase = it },
-                    placeholder = { Text("O escribe: «búscame Salmo 23»…") },
+                    placeholder = { Text("O escribe: «búscame 1 Juan 5:7»…") },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.weight(1f),
@@ -401,7 +413,7 @@ private fun LivePassageCard(
                 )
                 IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        Icons.Rounded.VolumeUp,
+                        Icons.AutoMirrored.Rounded.VolumeUp,
                         contentDescription = "Escuchar versículo",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
@@ -431,9 +443,6 @@ private fun LivePassageCard(
     }
 }
 
-/**
- * All 66 books (Genesis to Revelation) + chapter selector sheet.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookChapterPickerSheet(
@@ -508,7 +517,7 @@ fun BookChapterPickerSheet(
                     items(filtered, key = { it.id }) { book ->
                         val isCurrent = book.id == currentBook?.id
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (isCurrent) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
@@ -528,6 +537,26 @@ fun BookChapterPickerSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (book.testament == "AT") {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                ) {
+                                    Text(
+                                        text = book.testament,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (book.testament == "AT") {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = book.name,
@@ -552,7 +581,7 @@ fun BookChapterPickerSheet(
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { pickedBook = null }) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Volver a libros")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver a libros")
                     }
                     Text(
                         text = "${selected.name} · Elige capítulo",
@@ -570,7 +599,7 @@ fun BookChapterPickerSheet(
                 ) {
                     items(chapters) { ch ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .height(50.dp)
@@ -580,6 +609,7 @@ fun BookChapterPickerSheet(
                                 Text(
                                     text = ch.toString(),
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
@@ -590,9 +620,6 @@ fun BookChapterPickerSheet(
     }
 }
 
-/**
- * Verse tap bottom sheet: highlight swatches, favorite toggle, personal note editor, TTS, copy, share.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VerseActionSheet(
@@ -645,7 +672,7 @@ fun VerseActionSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Subrayar",
+                text = "Subrayar con color vivo",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -658,7 +685,7 @@ fun VerseActionSheet(
                     val selected = color == currentHighlight
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(color.toSwatchColor())
                             .border(
@@ -699,7 +726,7 @@ fun VerseActionSheet(
                 }
 
                 IconButton(onClick = onSpeakVerse) {
-                    Icon(Icons.Rounded.VolumeUp, contentDescription = "Escuchar")
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Escuchar")
                 }
 
                 IconButton(
@@ -755,44 +782,193 @@ fun VerseActionSheet(
     }
 }
 
+/**
+ * Upgraded Palette Studio & Night Mode sheet with 6 vibrant color palettes,
+ * dedicated Night Mode toggle card, live font slider, and manuscript notes switch.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingAppearanceSheet(
-    currentTheme: ReadingTheme,
+    currentPalette: AppPalette,
+    isDarkMode: Boolean,
     fontSizeSp: Float,
     showManuscriptNotes: Boolean,
-    onSelectTheme: (ReadingTheme) -> Unit,
+    onSelectPalette: (AppPalette) -> Unit,
+    onSetDarkMode: (Boolean) -> Unit,
     onFontSizeChange: (Float) -> Unit,
     onToggleManuscriptNotes: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
-            Text(text = "Apariencia de lectura", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = "Paletas de Colores y Modo Noche",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = "Personaliza el estilo con colores vivos para día o noche",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
+            // Prominent Dedicated Night Mode Toggle Card
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSetDarkMode(!isDarkMode) },
             ) {
-                ReadingTheme.entries.forEach { theme ->
-                    FilterChip(
-                        selected = theme == currentTheme,
-                        onClick = { onSelectTheme(theme) },
-                        label = { Text(theme.label) },
-                        modifier = Modifier.weight(1f),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkMode) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                            contentDescription = null,
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isDarkMode) "Modo Noche activado" else "Modo Día activado",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = if (isDarkMode) {
+                                "Fondo oscuro profundo con acentos vivos"
+                            } else {
+                                "Activa el modo noche para leer sin cansar la vista"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Switch(
+                        checked = isDarkMode,
+                        onCheckedChange = onSetDarkMode,
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Elige tu paleta de colores",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 6 Vivid Palette Cards in a 2-column grid
+            val palettes = AppPalette.entries
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                palettes.chunked(2).forEach { pair ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        pair.forEach { pal ->
+                            val spec = pal.toSpec()
+                            val selected = pal == currentPalette
+                            val grad = if (isDarkMode) spec.heroGradientDark else spec.heroGradientLight
+
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) spec.previewPrimary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(16.dp),
+                                    )
+                                    .clickable { onSelectPalette(pal) },
+                            ) {
+                                Column {
+                                    // Live gradient preview header
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(42.dp)
+                                            .background(Brush.horizontalGradient(grad))
+                                            .padding(horizontal = 10.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.align(Alignment.CenterStart),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(spec.previewPrimary)
+                                                    .border(1.5.dp, Color.White, CircleShape),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(spec.previewSecondary)
+                                                    .border(1.5.dp, Color.White, CircleShape),
+                                            )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Paleta activa",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .align(Alignment.CenterEnd),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            text = pal.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = pal.subtitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = "Tamaño de letra: ${fontSizeSp.toInt()} pt",
                 style = MaterialTheme.typography.labelLarge,
@@ -803,12 +979,12 @@ fun ReadingAppearanceSheet(
                 valueRange = 14f..28f,
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 26.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

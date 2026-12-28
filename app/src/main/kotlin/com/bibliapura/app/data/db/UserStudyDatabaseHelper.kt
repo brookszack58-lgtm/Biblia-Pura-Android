@@ -31,7 +31,7 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DB_NAME = "user_study.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     }
 
@@ -116,6 +116,8 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 verse INTEGER NOT NULL DEFAULT 1,
                 font_size_sp REAL NOT NULL DEFAULT 19.0,
                 theme_key TEXT NOT NULL DEFAULT 'light',
+                palette_key TEXT NOT NULL DEFAULT 'royal_sapphire',
+                is_dark_mode INTEGER NOT NULL DEFAULT 0,
                 show_manuscript_notes INTEGER NOT NULL DEFAULT 1,
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 sync_state INTEGER NOT NULL DEFAULT 0
@@ -137,7 +139,6 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_hl_sync ON highlights(owner_uid, sync_state)")
         db.execSQL("CREATE INDEX idx_notes_sync ON notes(owner_uid, sync_state)")
 
-        // Seed default local guest account
         val cv = ContentValues().apply {
             put("slot", 1)
             put("uid", LOCAL_GUEST_UID)
@@ -148,7 +149,17 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive future schema migrations will live here
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE reading_preferences ADD COLUMN palette_key TEXT NOT NULL DEFAULT 'royal_sapphire'")
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE reading_preferences ADD COLUMN is_dark_mode INTEGER NOT NULL DEFAULT 0")
+            }
+            runCatching {
+                db.execSQL("UPDATE reading_preferences SET is_dark_mode = 1 WHERE theme_key = 'dark'")
+            }
+        }
     }
 
     // region Account & Sync Metadata
@@ -556,20 +567,23 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     fun getPreferences(ownerUid: String): ReadingPreferences {
         readableDatabase.rawQuery(
-            "SELECT owner_uid, book_id, chapter, verse, font_size_sp, theme_key, show_manuscript_notes, updated_at, sync_state FROM reading_preferences WHERE owner_uid = ?",
+            "SELECT owner_uid, book_id, chapter, verse, font_size_sp, theme_key, palette_key, is_dark_mode, show_manuscript_notes, updated_at, sync_state FROM reading_preferences WHERE owner_uid = ?",
             arrayOf(ownerUid),
         ).use { c ->
             if (c.moveToFirst()) {
+                val themeKey = c.getString(5)
                 return ReadingPreferences(
                     ownerUid = c.getString(0),
                     bookId = c.getInt(1),
                     chapter = c.getInt(2),
                     verse = c.getInt(3),
                     fontSizeSp = c.getFloat(4),
-                    themeKey = c.getString(5),
-                    showManuscriptNotes = c.getInt(6) == 1,
-                    updatedAt = c.getLong(7),
-                    syncState = c.getInt(8),
+                    themeKey = themeKey,
+                    paletteKey = c.getString(6),
+                    isDarkMode = c.getInt(7) == 1 || themeKey == "dark",
+                    showManuscriptNotes = c.getInt(8) == 1,
+                    updatedAt = c.getLong(9),
+                    syncState = c.getInt(10),
                 )
             }
         }
@@ -577,13 +591,16 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
     }
 
     fun savePreferences(prefs: ReadingPreferences, markDirty: Boolean = true) {
+        val compatThemeKey = if (prefs.isDarkMode) "dark" else "light"
         val cv = ContentValues().apply {
             put("owner_uid", prefs.ownerUid)
             put("book_id", prefs.bookId)
             put("chapter", prefs.chapter)
             put("verse", prefs.verse)
             put("font_size_sp", prefs.fontSizeSp)
-            put("theme_key", prefs.themeKey)
+            put("theme_key", compatThemeKey)
+            put("palette_key", prefs.paletteKey)
+            put("is_dark_mode", if (prefs.isDarkMode) 1 else 0)
             put("show_manuscript_notes", if (prefs.showManuscriptNotes) 1 else 0)
             put("updated_at", if (markDirty) System.currentTimeMillis() else prefs.updatedAt)
             put("sync_state", if (markDirty) SyncState.PENDING_UPSERT.code else SyncState.SYNCED.code)

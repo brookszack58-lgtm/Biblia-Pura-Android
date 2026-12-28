@@ -7,6 +7,7 @@ import com.bibliapura.app.data.db.BibleDatabaseHelper
 import com.bibliapura.app.data.db.UserStudyDatabaseHelper
 import com.bibliapura.app.data.sync.CloudSyncEngine
 import com.bibliapura.app.domain.BibleQueryParser
+import com.bibliapura.app.model.AppPalette
 import com.bibliapura.app.model.Book
 import com.bibliapura.app.model.FavoriteItem
 import com.bibliapura.app.model.HighlightColor
@@ -16,7 +17,6 @@ import com.bibliapura.app.model.NoteItem
 import com.bibliapura.app.model.OmittedNote
 import com.bibliapura.app.model.ParsedBibleIntent
 import com.bibliapura.app.model.ReadingPreferences
-import com.bibliapura.app.model.ReadingTheme
 import com.bibliapura.app.model.SearchResult
 import com.bibliapura.app.model.SyncStatusSummary
 import com.bibliapura.app.model.UserAccount
@@ -68,9 +68,10 @@ data class BibliaUiState(
     val notes: List<NoteItem> = emptyList(),
     val studyVersePreviews: Map<String, SearchResult> = emptyMap(),
 
-    // Reading preferences & theme
+    // Reading preferences, vivid palette & Night Mode
     val preferences: ReadingPreferences = ReadingPreferences(),
-    val readingTheme: ReadingTheme = ReadingTheme.LIGHT,
+    val activePalette: AppPalette = AppPalette.ROYAL_SAPPHIRE,
+    val isDarkMode: Boolean = false,
 
     // Account & cloud sync
     val account: UserAccount = UserAccount(),
@@ -156,7 +157,8 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                     notes = studySnapshot.notes,
                     studyVersePreviews = studySnapshot.previews,
                     preferences = prefs,
-                    readingTheme = ReadingTheme.fromKey(prefs.themeKey),
+                    activePalette = AppPalette.fromKey(prefs.paletteKey),
+                    isDarkMode = prefs.isDarkMode || prefs.themeKey == "dark",
                     account = account,
                     syncStatus = syncEngine.currentStatus(),
                 )
@@ -277,16 +279,44 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedVerseForActions = verse) }
     }
 
-    fun updateTheme(theme: ReadingTheme) {
+    fun selectPalette(palette: AppPalette) {
         val updated = _uiState.value.preferences.copy(
             ownerUid = _uiState.value.account.uid,
-            themeKey = theme.key,
+            paletteKey = palette.key,
         )
-        _uiState.update { it.copy(readingTheme = theme, preferences = updated) }
+        _uiState.update {
+            it.copy(
+                activePalette = palette,
+                preferences = updated,
+                snackbarMessage = "Paleta: ${palette.label}",
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             userDb.savePreferences(updated, markDirty = true)
             _uiState.update { it.copy(syncStatus = syncEngine.currentStatus()) }
         }
+    }
+
+    fun setDarkMode(enabled: Boolean) {
+        val updated = _uiState.value.preferences.copy(
+            ownerUid = _uiState.value.account.uid,
+            isDarkMode = enabled,
+            themeKey = if (enabled) "dark" else "light",
+        )
+        _uiState.update {
+            it.copy(
+                isDarkMode = enabled,
+                preferences = updated,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            userDb.savePreferences(updated, markDirty = true)
+            _uiState.update { it.copy(syncStatus = syncEngine.currentStatus()) }
+        }
+    }
+
+    fun toggleDarkMode() {
+        setDarkMode(!_uiState.value.isDarkMode)
     }
 
     fun updateFontSize(sp: Float) {
