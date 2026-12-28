@@ -305,6 +305,23 @@ fun LiveVoiceSheet(
                             }
                         }
 
+                        if (event.alternateRefs.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                event.alternateRefs.take(2).forEach { alt ->
+                                    androidx.compose.material3.AssistChip(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenPassage(alt.bookId, alt.chapter, alt.startVerse)
+                                        },
+                                        label = { Text("¿Quisiste decir ${alt.formatReference()}?") },
+                                    )
+                                }
+                            }
+                        }
+
                         event.passages.forEach { hit ->
                             LivePassageCard(
                                 item = hit,

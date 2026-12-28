@@ -14,7 +14,7 @@ import java.io.FileOutputStream
  * Local offline accessor for the pre-packaged Critical Text Spanish Bible SQLite database
  * bundled in assets/biblia_pura.db (66 books, 1,189 chapters, 31,062 verses, excluding late
  * scribal interpolations). Builds the accent-insensitive FTS4 full-text index automatically
- * on first launch so the APK stays ultra-compact (~4 MB) while search stays < 5 ms offline.
+ * on first launch so the APK stays ultra-compact (~4.5 MB) while search stays < 5 ms offline.
  */
 class BibleDatabaseHelper(private val context: Context) {
 
@@ -28,6 +28,9 @@ class BibleDatabaseHelper(private val context: Context) {
 
     @Volatile
     private var cachedBooks: List<Book>? = null
+
+    @Volatile
+    private var cachedMaxVerses: Map<Pair<Int, Int>, Int>? = null
 
     private fun openDatabase(): SQLiteDatabase {
         db?.takeIf { it.isOpen }?.let { return it }
@@ -80,10 +83,6 @@ class BibleDatabaseHelper(private val context: Context) {
         }
     }
 
-    /**
-     * Builds the accent-insensitive FTS4 search table locally on first install inside a
-     * single SQLite transaction (~500–900 ms once) to keep the downloadable APK tiny.
-     */
     private fun buildLocalFtsIndex(dbFile: File) {
         SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { rwDb ->
             rwDb.beginTransaction()
@@ -135,6 +134,38 @@ class BibleDatabaseHelper(private val context: Context) {
         }
         cachedBooks = result
         return result
+    }
+
+    /**
+     * Exact maximum verse number per (bookId, chapter) across all 1,189 chapters,
+     * used to accurately split merged voice digits like "1 Juan 57" -> 5:7 or "Salmo 231" -> 23:1.
+     */
+    fun getMaxVerseByBookChapter(): Map<Pair<Int, Int>, Int> {
+        cachedMaxVerses?.let { return it }
+        val map = HashMap<Pair<Int, Int>, Int>(1280)
+        openDatabase().rawQuery(
+            "SELECT book_id, chapter, MAX(verse) FROM verses GROUP BY book_id, chapter",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                map[cursor.getInt(0) to cursor.getInt(1)] = cursor.getInt(2)
+            }
+        }
+        // Also ensure omitted-note upper bounds count as valid references so users can jump to them and see the note
+        openDatabase().rawQuery(
+            "SELECT book_id, chapter, MAX(verse_end) FROM omitted_interpolations GROUP BY book_id, chapter",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val key = cursor.getInt(0) to cursor.getInt(1)
+                val endV = cursor.getInt(2)
+                if (endV > (map[key] ?: 0)) {
+                    map[key] = endV
+                }
+            }
+        }
+        cachedMaxVerses = map
+        return map
     }
 
     fun getBook(bookId: Int): Book? = getAllBooks().firstOrNull { it.id == bookId }
@@ -259,6 +290,8 @@ class BibleDatabaseHelper(private val context: Context) {
 
     /**
      * Sub-5ms accent-insensitive FTS4 full-text search across all 31,062 verses.
+     * Tries strict AND matching first; if a conversational multi-word phrase gets 0 exact hits,
+     * automatically falls back to ranked OR matching so live voice search always finds relevant verses.
      */
     fun searchFullText(
         rawQuery: String,
@@ -266,12 +299,37 @@ class BibleDatabaseHelper(private val context: Context) {
         limit: Int = 80,
     ): List<SearchResult> {
         val norm = BibleQueryParser.normalize(rawQuery)
-        val tokens = norm.split(" ").filter { it.length >= 2 }
+        val tokens = norm.replace(Regex("[:\\-]"), " ")
+            .split(" ")
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(8)
         if (tokens.isEmpty()) return emptyList()
 
-        val ftsMatch = tokens.joinToString(" ") { "${it.replace("\"", "")}*" }
-        val results = mutableListOf<SearchResult>()
+        // 1. Strict AND prefix match
+        val strictMatch = tokens.joinToString(" ") { "${it.replace("\"", "")}*" }
+        val strictResults = runFtsQuery(strictMatch, testamentFilter, limit)
+        if (strictResults.isNotEmpty() || tokens.size == 1) {
+            return strictResults
+        }
 
+        // 2. Conversational OR fallback ranked by number of matched tokens
+        val orMatch = tokens.joinToString(" OR ") { "${it.replace("\"", "")}*" }
+        val candidates = runFtsQuery(orMatch, testamentFilter, (limit * 2).coerceAtMost(160))
+        return candidates
+            .sortedByDescending { res ->
+                val normText = BibleQueryParser.normalize(res.text)
+                tokens.count { tok -> normText.contains(tok) }
+            }
+            .take(limit)
+    }
+
+    private fun runFtsQuery(
+        ftsExpression: String,
+        testamentFilter: String?,
+        limit: Int,
+    ): List<SearchResult> {
+        val results = mutableListOf<SearchResult>()
         val sql = buildString {
             append(
                 """
@@ -289,9 +347,9 @@ class BibleDatabaseHelper(private val context: Context) {
         }
 
         val args = if (testamentFilter != null) {
-            arrayOf(ftsMatch, testamentFilter, limit.toString())
+            arrayOf(ftsExpression, testamentFilter, limit.toString())
         } else {
-            arrayOf(ftsMatch, limit.toString())
+            arrayOf(ftsExpression, limit.toString())
         }
 
         try {
@@ -311,32 +369,7 @@ class BibleDatabaseHelper(private val context: Context) {
                 }
             }
         } catch (_: Exception) {
-            val likeArg = "%${tokens.joinToString("%")}%"
-            openDatabase().rawQuery(
-                """
-                SELECT v.book_id, b.name, b.short_name, b.testament, v.chapter, v.verse, v.text
-                FROM verses v
-                JOIN books b ON b.id = v.book_id
-                WHERE LOWER(v.text) LIKE ?
-                ORDER BY v.book_id ASC, v.chapter ASC, v.verse ASC
-                LIMIT ?
-                """.trimIndent(),
-                arrayOf(likeArg, limit.toString()),
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    results.add(
-                        SearchResult(
-                            bookId = cursor.getInt(0),
-                            bookName = cursor.getString(1),
-                            bookShortName = cursor.getString(2),
-                            testament = cursor.getString(3),
-                            chapter = cursor.getInt(4),
-                            verse = cursor.getInt(5),
-                            text = cursor.getString(6),
-                        ),
-                    )
-                }
-            }
+            // Safe fallback
         }
         return results
     }

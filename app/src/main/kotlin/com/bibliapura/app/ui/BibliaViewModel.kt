@@ -98,13 +98,19 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(BibliaUiState())
     val uiState: StateFlow<BibliaUiState> = _uiState.asStateFlow()
 
+    private var maxVersesByChapter: Map<Pair<Int, Int>, Int> = emptyMap()
     private var searchJob: Job? = null
     private var partialLiveJob: Job? = null
 
+    // 12-second two-turn pause memory for Live Voice (e.g. "1 Juan" [pause] "5 7" or "57")
+    private var lastVoiceBookId: Int? = null
+    private var lastVoiceChapter: Int? = null
+    private var lastVoiceRefAtMs: Long = 0L
+
     private val voiceController = LiveVoiceController(
         context = application,
-        onFinalTranscript = { spoken -> handleLiveVoiceInput(spoken, isFinal = true) },
-        onPartialTranscript = { partial -> handleLiveVoiceInput(partial, isFinal = false) },
+        onFinalHypotheses = { hypotheses -> handleLiveVoiceHypotheses(hypotheses, isFinal = true) },
+        onPartialHypotheses = { partials -> handleLiveVoiceHypotheses(partials, isFinal = false) },
     )
 
     init {
@@ -119,6 +125,7 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
     private fun bootstrap() {
         viewModelScope.launch(Dispatchers.IO) {
             val books = bibleDb.getAllBooks()
+            maxVersesByChapter = bibleDb.getMaxVerseByBookChapter()
             val allOmitted = bibleDb.getAllOmittedNotes()
             val metadata = bibleDb.getMetadata()
             val (account, _) = userDb.getAccount()
@@ -307,7 +314,7 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
 
     // endregion
 
-    // region Fast Search (< 5ms FTS4 + Reference Parser)
+    // region Fast Search (< 5ms FTS4 + Smart Reference Parser)
 
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
@@ -338,10 +345,13 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         searchJob = viewModelScope.launch(Dispatchers.IO) {
-            if (!saveHistory) delay(70L) // ultra-snappy debounce
+            if (!saveHistory) delay(70L)
             val t0 = System.nanoTime()
             val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
-            val parsed = BibleQueryParser.parse(query, books)
+            if (maxVersesByChapter.isEmpty()) {
+                maxVersesByChapter = bibleDb.getMaxVerseByBookChapter()
+            }
+            val parsed = BibleQueryParser.parse(query, books, maxVersesByChapter)
 
             var jumpRef: ParsedBibleIntent.PassageRef? = null
             var jumpVerses: List<SearchResult> = emptyList()
@@ -423,16 +433,32 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun submitTypedLiveVoicePhrase(phrase: String) {
         if (phrase.isBlank()) return
-        handleLiveVoiceInput(phrase, isFinal = true)
+        handleLiveVoiceHypotheses(listOf(phrase), isFinal = true)
     }
 
-    private fun handleLiveVoiceInput(spoken: String, isFinal: Boolean) {
+    private fun activeVoiceContext(): Pair<Int?, Int?> {
+        val ageMs = System.currentTimeMillis() - lastVoiceRefAtMs
+        return if (ageMs <= 12_000L) lastVoiceBookId to lastVoiceChapter else null to null
+    }
+
+    private fun handleLiveVoiceHypotheses(hypotheses: List<String>, isFinal: Boolean) {
+        if (hypotheses.isEmpty()) return
+
         if (!isFinal) {
-            // Instant live preview while the user is still mid-sentence!
             partialLiveJob?.cancel()
             partialLiveJob = viewModelScope.launch(Dispatchers.IO) {
                 val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
-                val parsed = BibleQueryParser.parse(spoken, books)
+                if (maxVersesByChapter.isEmpty()) {
+                    maxVersesByChapter = bibleDb.getMaxVerseByBookChapter()
+                }
+                val (ctxBook, ctxCh) = activeVoiceContext()
+                val (_, parsed) = BibleQueryParser.parseBestHypothesis(
+                    hypotheses = hypotheses,
+                    books = books,
+                    maxVersesByChapter = maxVersesByChapter,
+                    contextBookId = ctxBook,
+                    contextChapter = ctxCh,
+                )
                 val instant = when (parsed) {
                     is ParsedBibleIntent.PassageRef -> {
                         val sv = parsed.startVerse ?: 1
@@ -453,10 +479,20 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        // Final utterance: resolve passage or FTS4 query instantly and append to live conversation feed
+        // Final utterance: pick strongest hypothesis across all ASR alternatives
         viewModelScope.launch(Dispatchers.IO) {
             val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
-            val parsed = BibleQueryParser.parse(spoken, books)
+            if (maxVersesByChapter.isEmpty()) {
+                maxVersesByChapter = bibleDb.getMaxVerseByBookChapter()
+            }
+            val (ctxBook, ctxCh) = activeVoiceContext()
+            val (bestSpoken, parsed) = BibleQueryParser.parseBestHypothesis(
+                hypotheses = hypotheses,
+                books = books,
+                maxVersesByChapter = maxVersesByChapter,
+                contextBookId = ctxBook,
+                contextChapter = ctxCh,
+            )
             val nowId = System.currentTimeMillis()
 
             val event = when (parsed) {
@@ -475,11 +511,18 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                                 closeLiveVoiceSheet()
                                 selectTab(MainTab.STUDY)
                             }
+                            VoiceAction.OPEN_LAST_FOUND -> {
+                                val latest = _uiState.value.liveVoiceFeed.firstOrNull()?.passages?.firstOrNull()
+                                if (latest != null) {
+                                    closeLiveVoiceSheet()
+                                    openPassage(latest.bookId, latest.chapter, latest.verse)
+                                }
+                            }
                         }
                     }
                     LiveVoiceEvent(
                         id = nowId,
-                        spokenText = spoken,
+                        spokenText = bestSpoken,
                         summary = when (parsed.action) {
                             VoiceAction.NEXT_CHAPTER -> "Avanzando al siguiente capítulo"
                             VoiceAction.PREV_CHAPTER -> "Volviendo al capítulo anterior"
@@ -487,15 +530,20 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                             VoiceAction.STOP_READING -> "Lectura en voz alta detenida"
                             VoiceAction.SAVE_FAVORITE -> "Guardado en favoritos"
                             VoiceAction.OPEN_NOTES -> "Abriendo tus notas de estudio"
+                            VoiceAction.OPEN_LAST_FOUND -> "Abriendo el pasaje en la lectura"
                         },
                     )
                 }
 
                 is ParsedBibleIntent.PassageRef -> {
+                    // Save 12-second voice context for natural two-turn pauses
+                    lastVoiceBookId = parsed.bookId
+                    lastVoiceChapter = parsed.chapter
+                    lastVoiceRefAtMs = nowId
+
                     val sv = parsed.startVerse ?: 1
                     val ev = parsed.endVerse ?: (parsed.startVerse ?: 3)
                     val hits = bibleDb.getVersesInRange(parsed.bookId, parsed.chapter, sv, ev)
-                    // Check if the asked verse was an omitted scribal addition!
                     val omitted = if (hits.isEmpty() && parsed.startVerse != null) {
                         bibleDb.getOmittedNotes(parsed.bookId, parsed.chapter).firstOrNull {
                             parsed.startVerse in it.verseStart..it.verseEnd
@@ -505,32 +553,31 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                     val summary = when {
                         omitted != null ->
                             "${omitted.label}: omitido por no figurar en los manuscritos antiguos (${omitted.manuscripts})."
-                        parsed.startVerse != null && parsed.endVerse != null ->
-                            "Encontrado: ${parsed.bookName} ${parsed.chapter}:${parsed.startVerse}–${parsed.endVerse}"
                         parsed.startVerse != null ->
-                            "Encontrado: ${parsed.bookName} ${parsed.chapter}:${parsed.startVerse}"
+                            "Encontrado: ${parsed.formatReference()}"
                         else ->
-                            "Abriendo ${parsed.bookName} ${parsed.chapter}"
+                            "Mostrando ${parsed.formatReference()} (puedes decir solo el número de versículo para ir directo)"
                     }
                     LiveVoiceEvent(
                         id = nowId,
-                        spokenText = spoken,
+                        spokenText = bestSpoken,
                         summary = summary,
                         passages = hits,
                         directRef = parsed,
+                        alternateRefs = parsed.alternates,
                     )
                 }
 
                 is ParsedBibleIntent.KeywordSearch -> {
                     val hits = bibleDb.searchFullText(parsed.cleanedQuery, limit = 6)
                     val summary = if (hits.isEmpty()) {
-                        "No encontré coincidencias exactas para «${parsed.cleanedQuery}». Prueba con otra palabra clave o cita."
+                        "No encontré coincidencias para «${parsed.cleanedQuery}». Prueba diciendo una cita (ej. «1 Juan 5:7») o una palabra clave."
                     } else {
                         "${hits.size} pasajes rápidos sobre «${parsed.cleanedQuery}»:"
                     }
                     LiveVoiceEvent(
                         id = nowId,
-                        spokenText = spoken,
+                        spokenText = bestSpoken,
                         summary = summary,
                         passages = hits,
                     )
@@ -538,8 +585,8 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
 
                 null -> LiveVoiceEvent(
                     id = nowId,
-                    spokenText = spoken,
-                    summary = "Dime una cita (ej. «Juan 3:16», «Salmo 23») o un tema (ej. «amor y perdón»).",
+                    spokenText = bestSpoken,
+                    summary = "Dime una cita (ej. «1 Juan 5:7», «Salmo 23») o un tema (ej. «amor y perdón»).",
                 )
             }
 

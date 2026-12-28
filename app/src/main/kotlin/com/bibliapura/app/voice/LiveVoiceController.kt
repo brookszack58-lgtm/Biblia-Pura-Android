@@ -28,13 +28,13 @@ data class LiveVoiceHardwareState(
 /**
  * Manages continuous "En Vivo" live voice listening (Android SpeechRecognizer)
  * and Spanish spoken verse reading (Android TextToSpeech).
- * Automatically restarts listening between utterances while live mode is active so the
- * user can speak freely and have scripture passages appear instantly.
+ * Delivers all top-5 ASR hypotheses so the Bible parser can accurately disambiguate
+ * spoken citations (e.g. "1 Juan 5:7" vs "1 Juan 57").
  */
 class LiveVoiceController(
     private val context: Context,
-    private val onFinalTranscript: (String) -> Unit,
-    private val onPartialTranscript: (String) -> Unit,
+    private val onFinalHypotheses: (List<String>) -> Unit,
+    private val onPartialHypotheses: (List<String>) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -56,10 +56,10 @@ class LiveVoiceController(
     private fun initTts() {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val spanish = Locale.forLanguageTag("es-419")
-                val res = tts?.setLanguage(spanish)
+                val latinSpanish = Locale.forLanguageTag("es-419")
+                val res = tts?.setLanguage(latinSpanish)
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale("es", "ES"))
+                    tts?.setLanguage(Locale.forLanguageTag("es-ES"))
                 }
                 tts?.setSpeechRate(0.96f)
                 tts?.setOnUtteranceProgressListener(
@@ -101,7 +101,7 @@ class LiveVoiceController(
             keepAlive = true
             _state.value = _state.value.copy(
                 isLiveLoopActive = true,
-                statusText = "Escuchando en vivo… menciona un pasaje o tema",
+                statusText = "Escuchando en vivo… di una cita o tema",
             )
             startSingleListeningSession()
         }
@@ -126,7 +126,6 @@ class LiveVoiceController(
     fun speakText(text: String) {
         if (!ttsReady) return
         mainHandler.post {
-            // Pause microphone briefly while speaking so TTS doesn't trigger self-recognition
             if (keepAlive) {
                 runCatching { recognizer?.cancel() }
                 _state.value = _state.value.copy(isListening = false, rmsLevel = 0f)
@@ -150,9 +149,10 @@ class LiveVoiceController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-419")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            // Slightly more generous pause window so "1 Juan [pause] 5 7" stays in one utterance
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
         runCatching {
             recognizer?.startListening(intent)
@@ -208,18 +208,18 @@ class LiveVoiceController(
                     }
 
                     override fun onResults(results: Bundle?) {
-                        val spoken = results
+                        val hypotheses = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
                             .orEmpty()
                         _state.value = _state.value.copy(
                             isListening = false,
                             rmsLevel = 0f,
                             partialTranscript = "",
                         )
-                        if (spoken.isNotEmpty()) {
-                            onFinalTranscript(spoken)
+                        if (hypotheses.isNotEmpty()) {
+                            onFinalHypotheses(hypotheses)
                         }
                         if (keepAlive && !_state.value.isSpeakingTts) {
                             mainHandler.postDelayed({ startSingleListeningSession() }, 450L)
@@ -227,14 +227,14 @@ class LiveVoiceController(
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults
+                        val partials = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
                             .orEmpty()
-                        if (partial.isNotEmpty()) {
-                            _state.value = _state.value.copy(partialTranscript = partial)
-                            onPartialTranscript(partial)
+                        if (partials.isNotEmpty()) {
+                            _state.value = _state.value.copy(partialTranscript = partials.first())
+                            onPartialHypotheses(partials)
                         }
                     }
 

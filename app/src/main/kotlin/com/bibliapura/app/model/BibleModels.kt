@@ -173,6 +173,7 @@ enum class VoiceAction {
     STOP_READING,
     SAVE_FAVORITE,
     OPEN_NOTES,
+    OPEN_LAST_FOUND,
 }
 
 sealed interface ParsedBibleIntent {
@@ -182,7 +183,18 @@ sealed interface ParsedBibleIntent {
         val chapter: Int,
         val startVerse: Int? = null,
         val endVerse: Int? = null,
-    ) : ParsedBibleIntent
+        val alternates: List<PassageRef> = emptyList(),
+    ) : ParsedBibleIntent {
+        fun formatReference(): String = buildString {
+            append("$bookName $chapter")
+            if (startVerse != null) {
+                append(":$startVerse")
+                if (endVerse != null && endVerse != startVerse) {
+                    append("–$endVerse")
+                }
+            }
+        }
+    }
 
     data class KeywordSearch(
         val cleanedQuery: String,
@@ -198,6 +210,7 @@ data class LiveVoiceEvent(
     val summary: String,
     val passages: List<SearchResult> = emptyList(),
     val directRef: ParsedBibleIntent.PassageRef? = null,
+    val alternateRefs: List<ParsedBibleIntent.PassageRef> = emptyList(),
 )
 
 const val LOCAL_GUEST_UID = "local_guest"
