@@ -31,7 +31,7 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DB_NAME = "user_study.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     }
 
@@ -134,6 +134,8 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
             """.trimIndent(),
         )
 
+        createReadingPlanTables(db)
+
         db.execSQL("CREATE INDEX idx_notes_owner_verse ON notes(owner_uid, verse_key)")
         db.execSQL("CREATE INDEX idx_fav_sync ON favorites(owner_uid, sync_state)")
         db.execSQL("CREATE INDEX idx_hl_sync ON highlights(owner_uid, sync_state)")
@@ -148,6 +150,29 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
         db.insert("account_state", null, cv)
     }
 
+    private fun createReadingPlanTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS reading_plan_state (
+                owner_uid TEXT PRIMARY KEY,
+                active_plan TEXT NOT NULL DEFAULT 'full_365',
+                started_day_epoch INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS read_chapters (
+                owner_uid TEXT NOT NULL,
+                chapter_key TEXT NOT NULL,
+                read_day_epoch INTEGER NOT NULL,
+                read_at INTEGER NOT NULL,
+                PRIMARY KEY (owner_uid, chapter_key)
+            )
+            """.trimIndent(),
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             runCatching {
@@ -159,6 +184,9 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
             runCatching {
                 db.execSQL("UPDATE reading_preferences SET is_dark_mode = 1 WHERE theme_key = 'dark'")
             }
+        }
+        if (oldVersion < 3) {
+            createReadingPlanTables(db)
         }
     }
 
@@ -661,6 +689,74 @@ class UserStudyDatabaseHelper(context: Context) : SQLiteOpenHelper(
             importedCount++
         }
         return importedCount
+    }
+
+    // region Reading Plans & Chapter Completion
+
+    fun getReadingPlanState(ownerUid: String, todayEpochDay: Long): Pair<String, Long> {
+        readableDatabase.rawQuery(
+            "SELECT active_plan, started_day_epoch FROM reading_plan_state WHERE owner_uid = ?",
+            arrayOf(ownerUid),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val plan = c.getString(0)
+                val startDay = c.getLong(1).takeIf { it > 0L } ?: todayEpochDay
+                return plan to startDay
+            }
+        }
+        return "full_365" to todayEpochDay
+    }
+
+    fun setActiveReadingPlan(ownerUid: String, planKey: String, todayEpochDay: Long) {
+        val cv = ContentValues().apply {
+            put("owner_uid", ownerUid)
+            put("active_plan", planKey)
+            put("started_day_epoch", todayEpochDay)
+        }
+        writableDatabase.insertWithOnConflict("reading_plan_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getReadChapterKeys(ownerUid: String): Set<String> {
+        val set = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT chapter_key FROM read_chapters WHERE owner_uid = ?",
+            arrayOf(ownerUid),
+        ).use { c ->
+            while (c.moveToNext()) set.add(c.getString(0))
+        }
+        return set
+    }
+
+    fun getReadEpochDaysDesc(ownerUid: String): List<Long> {
+        val list = mutableListOf<Long>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT read_day_epoch FROM read_chapters WHERE owner_uid = ? ORDER BY read_day_epoch DESC",
+            arrayOf(ownerUid),
+        ).use { c ->
+            while (c.moveToNext()) list.add(c.getLong(0))
+        }
+        return list
+    }
+
+    fun toggleChapterRead(ownerUid: String, bookId: Int, chapter: Int, todayEpochDay: Long): Boolean {
+        val key = "$bookId:$chapter"
+        val exists = readableDatabase.rawQuery(
+            "SELECT 1 FROM read_chapters WHERE owner_uid = ? AND chapter_key = ?",
+            arrayOf(ownerUid, key),
+        ).use { it.moveToFirst() }
+        return if (exists) {
+            writableDatabase.delete("read_chapters", "owner_uid = ? AND chapter_key = ?", arrayOf(ownerUid, key))
+            false
+        } else {
+            val cv = ContentValues().apply {
+                put("owner_uid", ownerUid)
+                put("chapter_key", key)
+                put("read_day_epoch", todayEpochDay)
+                put("read_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict("read_chapters", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            true
+        }
     }
 
     // endregion

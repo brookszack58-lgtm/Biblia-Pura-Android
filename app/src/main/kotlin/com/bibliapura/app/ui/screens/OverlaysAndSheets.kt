@@ -629,9 +629,13 @@ fun VerseActionSheet(
     currentHighlight: HighlightColor?,
     existingNoteText: String,
     existingNoteId: String?,
+    crossRefCount: Int,
     onToggleFavorite: () -> Unit,
     onSelectHighlight: (HighlightColor?) -> Unit,
     onSaveNote: (String, String?) -> Unit,
+    onOpenCrossReferences: () -> Unit,
+    onOpenOriginalStudy: () -> Unit,
+    onOpenShareCard: () -> Unit,
     onSpeakVerse: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -646,6 +650,7 @@ fun VerseActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Text(
@@ -668,6 +673,88 @@ fun VerseActionSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            // Deep Study & Share Cards Row: Cross-References · Original Hebrew/Greek · HD Verse Card
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenCrossReferences),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                    ) {
+                        Text(
+                            text = if (crossRefCount > 0) "Referencias ($crossRefCount)" else "Referencias",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Cruzadas",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenOriginalStudy),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                    ) {
+                        Text(
+                            text = if (verse.isHebrew) "Hebreo" else "Griego",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Original + Strong",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenShareCard),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                    ) {
+                        Text(
+                            text = "Tarjeta",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Imagen HD",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

@@ -74,9 +74,11 @@ data class Verse(
     val chapter: Int,
     val verse: Int,
     val text: String,
+    val originalText: String? = null,
     val footnote: String? = null,
 ) {
     val verseKey: String get() = "$bookId:$chapter:$verse"
+    val isHebrew: Boolean get() = bookId <= 39
 }
 
 data class OmittedNote(
@@ -90,6 +92,91 @@ data class OmittedNote(
     val reason: String,
     val manuscripts: String,
 )
+
+data class CrossReferenceItem(
+    val toBookId: Int,
+    val toBookName: String,
+    val toTestament: String,
+    val toChapter: Int,
+    val toVerseStart: Int,
+    val toVerseEnd: Int,
+    val votes: Int,
+    val previewText: String,
+) {
+    val reference: String
+        get() = if (toVerseEnd > toVerseStart) {
+            "$toBookName $toChapter:$toVerseStart–$toVerseEnd"
+        } else {
+            "$toBookName $toChapter:$toVerseStart"
+        }
+}
+
+data class LexiconEntry(
+    val code: String,
+    val lang: String, // "he" or "gr"
+    val lemma: String,
+    val translit: String,
+    val glossEs: String?,
+    val definition: String,
+)
+
+data class OriginalWordToken(
+    val surface: String,
+    val normalized: String,
+    val translit: String,
+)
+
+enum class ReadingPlanType(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val totalDays: Int,
+) {
+    FULL_BIBLE_365("full_365", "Biblia Completa (1 Año)", "66 libros · 1,189 capítulos de Génesis a Apocalipsis", 365),
+    NEW_TESTAMENT_90("nt_90", "Nuevo Testamento (90 Días)", "27 libros · 260 capítulos de Mateo a Apocalipsis", 90),
+    WISDOM_60("wisdom_60", "Salmos y Proverbios (60 Días)", "181 capítulos de oración y sabiduría diaria", 60),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): ReadingPlanType = entries.firstOrNull { it.key == key } ?: FULL_BIBLE_365
+    }
+}
+
+data class PlanChapterRef(
+    val bookId: Int,
+    val bookName: String,
+    val chapter: Int,
+    val isRead: Boolean = false,
+) {
+    val chapterKey: String get() = "$bookId:$chapter"
+    val label: String get() = "$bookName $chapter"
+}
+
+data class ReadingPlanStats(
+    val activePlan: ReadingPlanType = ReadingPlanType.FULL_BIBLE_365,
+    val currentDay: Int = 1,
+    val totalChaptersInPlan: Int = 1189,
+    val completedChaptersInPlan: Int = 0,
+    val streakDays: Int = 0,
+    val todayChapters: List<PlanChapterRef> = emptyList(),
+    val readChapterKeys: Set<String> = emptySet(),
+) {
+    val progressFraction: Float
+        get() = if (totalChaptersInPlan > 0) {
+            (completedChaptersInPlan.toFloat() / totalChaptersInPlan.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+}
+
+data class DailyVerse(
+    val bookId: Int,
+    val bookName: String,
+    val chapter: Int,
+    val verse: Int,
+    val text: String,
+    val dateLabel: String,
+) {
+    val reference: String get() = "$bookName $chapter:$verse"
+}
 
 data class SearchResult(
     val bookId: Int,

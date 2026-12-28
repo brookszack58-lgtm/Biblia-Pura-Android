@@ -22,13 +22,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Verified
@@ -75,6 +79,10 @@ fun ReaderScreen(
     onToggleDarkMode: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
+    onToggleCurrentChapterRead: () -> Unit,
+    onOpenDailyVerse: (bookId: Int, chapter: Int, verse: Int) -> Unit,
+    onShareDailyVerseCard: (reference: String, text: String) -> Unit,
+    onDismissDailyVerse: () -> Unit,
     onSelectVerse: (Verse) -> Unit,
     onReadChapterAloud: () -> Unit,
     onStopSpeaking: () -> Unit,
@@ -205,6 +213,67 @@ fun ReaderScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            // Compact Versículo del Día banner (dismissible, 1 tap to read or share HD card)
+            val daily = state.dailyVerse
+            if (state.showDailyVerseBanner && daily != null) {
+                item(key = "reader_daily_verse") {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "VERSÍCULO DEL DÍA · ${daily.reference}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onShareDailyVerseCard(daily.reference, daily.text) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Image,
+                                        contentDescription = "Crear tarjeta",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismissDailyVerse,
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Ocultar",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "«${daily.text}»",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 3,
+                                modifier = Modifier
+                                    .clickable { onOpenDailyVerse(daily.bookId, daily.chapter, daily.verse) }
+                                    .padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             // Vibrant Gradient Chapter Hero Banner
             item(key = "header_${book?.id}_${state.currentChapter}") {
                 if (book != null) {
@@ -304,9 +373,29 @@ fun ReaderScreen(
                 )
             }
 
-            // Vibrant Chapter Navigation Footer
+            // Reading Plan Check-Off + Vibrant Chapter Navigation Footer
             item(key = "chapter_nav_footer") {
-                Spacer(modifier = Modifier.height(20.dp))
+                val chapterKey = if (book != null) "${book.id}:${state.currentChapter}" else ""
+                val isChapterRead = chapterKey in state.readingPlanStats.readChapterKeys
+
+                Spacer(modifier = Modifier.height(18.dp))
+                OutlinedButton(
+                    onClick = onToggleCurrentChapterRead,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = if (isChapterRead) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isChapterRead) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isChapterRead) "Capítulo marcado como leído ✓" else "Marcar capítulo como leído (Plan)",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

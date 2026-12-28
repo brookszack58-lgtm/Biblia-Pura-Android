@@ -7,15 +7,23 @@ import com.bibliapura.app.data.db.BibleDatabaseHelper
 import com.bibliapura.app.data.db.UserStudyDatabaseHelper
 import com.bibliapura.app.data.sync.CloudSyncEngine
 import com.bibliapura.app.domain.BibleQueryParser
+import com.bibliapura.app.domain.OriginalLanguageHelper
+import com.bibliapura.app.domain.ReadingPlanEngine
 import com.bibliapura.app.model.AppPalette
 import com.bibliapura.app.model.Book
+import com.bibliapura.app.model.CrossReferenceItem
+import com.bibliapura.app.model.DailyVerse
 import com.bibliapura.app.model.FavoriteItem
 import com.bibliapura.app.model.HighlightColor
 import com.bibliapura.app.model.HighlightItem
+import com.bibliapura.app.model.LexiconEntry
 import com.bibliapura.app.model.LiveVoiceEvent
 import com.bibliapura.app.model.NoteItem
 import com.bibliapura.app.model.OmittedNote
+import com.bibliapura.app.model.OriginalWordToken
 import com.bibliapura.app.model.ParsedBibleIntent
+import com.bibliapura.app.model.ReadingPlanStats
+import com.bibliapura.app.model.ReadingPlanType
 import com.bibliapura.app.model.ReadingPreferences
 import com.bibliapura.app.model.SearchResult
 import com.bibliapura.app.model.SyncStatusSummary
@@ -33,6 +41,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class MainTab(val label: String) {
     READER("Lectura"),
@@ -40,6 +51,11 @@ enum class MainTab(val label: String) {
     STUDY("Estudio"),
     ACCOUNT("Cuenta"),
 }
+
+data class ShareCardTarget(
+    val reference: String,
+    val verseText: String,
+)
 
 data class BibliaUiState(
     val isLoading: Boolean = true,
@@ -55,7 +71,7 @@ data class BibliaUiState(
 
     // Fast search state
     val searchQuery: String = "",
-    val searchTestamentFilter: String? = null, // null, "AT", "NT"
+    val searchTestamentFilter: String? = null,
     val directJumpPreview: ParsedBibleIntent.PassageRef? = null,
     val directJumpVerses: List<SearchResult> = emptyList(),
     val searchResults: List<SearchResult> = emptyList(),
@@ -67,6 +83,28 @@ data class BibliaUiState(
     val highlights: Map<String, HighlightItem> = emptyMap(),
     val notes: List<NoteItem> = emptyList(),
     val studyVersePreviews: Map<String, SearchResult> = emptyMap(),
+
+    // Feature 1: Offline Cross-References
+    val crossRefVerse: Verse? = null,
+    val crossRefBookName: String = "",
+    val crossReferences: List<CrossReferenceItem> = emptyList(),
+    val selectedVerseCrossRefCount: Int = 0,
+
+    // Feature 2: Original Hebrew (WLC) & Critical Greek (StatResGNT) + Strong's Lexicon
+    val originalStudyVerse: Verse? = null,
+    val originalStudyBookName: String = "",
+    val originalWordTokens: List<OriginalWordToken> = emptyList(),
+    val originalTransliteration: String = "",
+    val selectedOriginalWord: OriginalWordToken? = null,
+    val lexiconEntriesForWord: List<LexiconEntry> = emptyList(),
+    val lexiconSearchQuery: String = "",
+    val lexiconSearchResults: List<LexiconEntry> = emptyList(),
+
+    // Feature 3: Daily Verse, Reading Plans, and HD Verse Card Share
+    val dailyVerse: DailyVerse? = null,
+    val showDailyVerseBanner: Boolean = true,
+    val readingPlanStats: ReadingPlanStats = ReadingPlanStats(),
+    val shareCardTarget: ShareCardTarget? = null,
 
     // Reading preferences, vivid palette & Night Mode
     val preferences: ReadingPreferences = ReadingPreferences(),
@@ -102,8 +140,9 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
     private var maxVersesByChapter: Map<Pair<Int, Int>, Int> = emptyMap()
     private var searchJob: Job? = null
     private var partialLiveJob: Job? = null
+    private var lexiconSearchJob: Job? = null
+    private var dailyVerseOffset = 0
 
-    // 12-second two-turn pause memory for Live Voice (e.g. "1 Juan" [pause] "5 7" or "57")
     private var lastVoiceBookId: Int? = null
     private var lastVoiceChapter: Int? = null
     private var lastVoiceRefAtMs: Long = 0L
@@ -139,6 +178,8 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
             val omitted = bibleDb.getOmittedNotes(targetBook.id, targetChapter)
 
             val studySnapshot = loadStudySnapshot(account.uid)
+            val daily = loadDailyVerse(books, offset = 0)
+            val planStats = loadReadingPlanStats(account.uid, books)
 
             _uiState.update {
                 it.copy(
@@ -156,6 +197,8 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                     highlights = studySnapshot.highlights,
                     notes = studySnapshot.notes,
                     studyVersePreviews = studySnapshot.previews,
+                    dailyVerse = daily,
+                    readingPlanStats = planStats,
                     preferences = prefs,
                     activePalette = AppPalette.fromKey(prefs.paletteKey),
                     isDarkMode = prefs.isDarkMode || prefs.themeKey == "dark",
@@ -164,6 +207,47 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+    }
+
+    private fun loadDailyVerse(books: List<Book>, offset: Int): DailyVerse? {
+        val today = LocalDate.now()
+        val (bid, ch, v) = ReadingPlanEngine.pickDailyVerseCoord(today.dayOfYear + offset)
+        val verseObj = bibleDb.getVerse(bid, ch, v) ?: return null
+        val bookName = books.firstOrNull { it.id == bid }?.name ?: return null
+        val fmt = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale.forLanguageTag("es"))
+        return DailyVerse(
+            bookId = bid,
+            bookName = bookName,
+            chapter = ch,
+            verse = v,
+            text = verseObj.text,
+            dateLabel = if (offset == 0) "Hoy · ${today.format(fmt)}" else "Inspiración bíblica",
+        )
+    }
+
+    private fun loadReadingPlanStats(uid: String, books: List<Book>): ReadingPlanStats {
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val (planKey, startEpoch) = userDb.getReadingPlanState(uid, todayEpoch)
+        val plan = ReadingPlanType.fromKey(planKey)
+        val readKeys = userDb.getReadChapterKeys(uid)
+        val allPlanChapters = ReadingPlanEngine.getAllChaptersForPlan(plan, books)
+        val planKeySet = allPlanChapters.map { it.chapterKey }.toHashSet()
+        val completedInPlan = readKeys.count { it in planKeySet }
+
+        val elapsedDays = (todayEpoch - startEpoch).coerceAtLeast(0L).toInt() + 1
+        val currentDay = elapsedDays.coerceIn(1, plan.totalDays)
+        val todayChapters = ReadingPlanEngine.getChaptersForDay(plan, currentDay, books, readKeys)
+        val streak = ReadingPlanEngine.calculateStreak(userDb.getReadEpochDaysDesc(uid), todayEpoch)
+
+        return ReadingPlanStats(
+            activePlan = plan,
+            currentDay = currentDay,
+            totalChaptersInPlan = allPlanChapters.size,
+            completedChaptersInPlan = completedInPlan,
+            streakDays = streak,
+            todayChapters = todayChapters,
+            readChapterKeys = readKeys,
+        )
     }
 
     private data class StudySnapshot(
@@ -235,6 +319,9 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                     chapterOmittedNotes = omitted,
                     preferences = updatedPrefs,
                     isBookPickerOpen = false,
+                    crossRefVerse = null,
+                    originalStudyVerse = null,
+                    selectedVerseForActions = null,
                     syncStatus = syncEngine.currentStatus(),
                 )
             }
@@ -276,7 +363,17 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectVerseForActions(verse: Verse?) {
-        _uiState.update { it.copy(selectedVerseForActions = verse) }
+        _uiState.update { it.copy(selectedVerseForActions = verse, selectedVerseCrossRefCount = 0) }
+        if (verse != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val count = bibleDb.getCrossReferences(verse.bookId, verse.chapter, verse.verse).size
+                _uiState.update { state ->
+                    if (state.selectedVerseForActions?.verseKey == verse.verseKey) {
+                        state.copy(selectedVerseCrossRefCount = count)
+                    } else state
+                }
+            }
+        }
     }
 
     fun selectPalette(palette: AppPalette) {
@@ -340,6 +437,168 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             userDb.savePreferences(updated, markDirty = true)
         }
+    }
+
+    // endregion
+
+    // region Feature 1: Offline Cross-References
+
+    fun openCrossReferences(verse: Verse) {
+        val bookName = _uiState.value.books.firstOrNull { it.id == verse.bookId }?.name
+            ?: _uiState.value.currentBook?.name.orEmpty()
+        _uiState.update {
+            it.copy(
+                selectedVerseForActions = null,
+                crossRefVerse = verse,
+                crossRefBookName = bookName,
+                crossReferences = emptyList(),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val refs = bibleDb.getCrossReferences(verse.bookId, verse.chapter, verse.verse)
+            _uiState.update { it.copy(crossReferences = refs) }
+        }
+    }
+
+    fun closeCrossReferences() {
+        _uiState.update { it.copy(crossRefVerse = null, crossReferences = emptyList()) }
+    }
+
+    // endregion
+
+    // region Feature 2: Original Hebrew (WLC) & Critical Greek (StatResGNT) + Strong's Lexicon
+
+    fun openOriginalStudy(verse: Verse) {
+        val bookName = _uiState.value.books.firstOrNull { it.id == verse.bookId }?.name
+            ?: _uiState.value.currentBook?.name.orEmpty()
+        val orig = verse.originalText.orEmpty()
+        val tokens = OriginalLanguageHelper.tokenizeVerse(orig, verse.isHebrew)
+        val translit = OriginalLanguageHelper.transliterateVerse(orig, verse.isHebrew)
+        val firstWord = tokens.firstOrNull()
+
+        _uiState.update {
+            it.copy(
+                selectedVerseForActions = null,
+                originalStudyVerse = verse,
+                originalStudyBookName = bookName,
+                originalWordTokens = tokens,
+                originalTransliteration = translit,
+                selectedOriginalWord = firstWord,
+                lexiconEntriesForWord = emptyList(),
+                lexiconSearchQuery = "",
+                lexiconSearchResults = emptyList(),
+            )
+        }
+        if (firstWord != null) {
+            lookupLexiconWord(firstWord, verse.isHebrew)
+        }
+    }
+
+    fun closeOriginalStudy() {
+        _uiState.update {
+            it.copy(
+                originalStudyVerse = null,
+                originalWordTokens = emptyList(),
+                selectedOriginalWord = null,
+                lexiconEntriesForWord = emptyList(),
+                lexiconSearchQuery = "",
+                lexiconSearchResults = emptyList(),
+            )
+        }
+    }
+
+    fun selectOriginalWord(token: OriginalWordToken) {
+        val verse = _uiState.value.originalStudyVerse ?: return
+        _uiState.update { it.copy(selectedOriginalWord = token) }
+        lookupLexiconWord(token, verse.isHebrew)
+    }
+
+    private fun lookupLexiconWord(token: OriginalWordToken, isHebrew: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val matches = bibleDb.lookupLexiconForWord(token.surface, isHebrew)
+            _uiState.update { it.copy(lexiconEntriesForWord = matches) }
+        }
+    }
+
+    fun onLexiconSearchChanged(query: String) {
+        _uiState.update { it.copy(lexiconSearchQuery = query) }
+        lexiconSearchJob?.cancel()
+        if (query.isBlank()) {
+            _uiState.update { it.copy(lexiconSearchResults = emptyList()) }
+            return
+        }
+        lexiconSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(100L)
+            val res = bibleDb.searchLexicon(query)
+            _uiState.update { it.copy(lexiconSearchResults = res) }
+        }
+    }
+
+    // endregion
+
+    // region Feature 3: Daily Verse, Reading Plans, and HD Verse Cards
+
+    fun dismissDailyVerseBanner() {
+        _uiState.update { it.copy(showDailyVerseBanner = false) }
+    }
+
+    fun shuffleDailyVerse() {
+        dailyVerseOffset += 7
+        viewModelScope.launch(Dispatchers.IO) {
+            val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
+            val next = loadDailyVerse(books, dailyVerseOffset)
+            _uiState.update { it.copy(dailyVerse = next) }
+        }
+    }
+
+    fun selectReadingPlan(plan: ReadingPlanType) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uid = _uiState.value.account.uid
+            val today = LocalDate.now().toEpochDay()
+            userDb.setActiveReadingPlan(uid, plan.key, today)
+            val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
+            val stats = loadReadingPlanStats(uid, books)
+            _uiState.update {
+                it.copy(
+                    readingPlanStats = stats,
+                    snackbarMessage = "Plan activo: ${plan.title}",
+                )
+            }
+        }
+    }
+
+    fun toggleChapterRead(bookId: Int, chapter: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uid = _uiState.value.account.uid
+            val today = LocalDate.now().toEpochDay()
+            val markedRead = userDb.toggleChapterRead(uid, bookId, chapter, today)
+            val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
+            val stats = loadReadingPlanStats(uid, books)
+            val bName = books.firstOrNull { it.id == bookId }?.name.orEmpty()
+            _uiState.update {
+                it.copy(
+                    readingPlanStats = stats,
+                    snackbarMessage = if (markedRead) {
+                        "Capítulo completado: $bName $chapter"
+                    } else {
+                        "Desmarcado: $bName $chapter"
+                    },
+                )
+            }
+        }
+    }
+
+    fun openShareCard(reference: String, verseText: String) {
+        _uiState.update {
+            it.copy(
+                selectedVerseForActions = null,
+                shareCardTarget = ShareCardTarget(reference = reference, verseText = verseText),
+            )
+        }
+    }
+
+    fun closeShareCard() {
+        _uiState.update { it.copy(shareCardTarget = null) }
     }
 
     // endregion
@@ -509,7 +768,6 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        // Final utterance: pick strongest hypothesis across all ASR alternatives
         viewModelScope.launch(Dispatchers.IO) {
             val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
             if (maxVersesByChapter.isEmpty()) {
@@ -566,7 +824,6 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 is ParsedBibleIntent.PassageRef -> {
-                    // Save 12-second voice context for natural two-turn pauses
                     lastVoiceBookId = parsed.bookId
                     lastVoiceChapter = parsed.chapter
                     lastVoiceRefAtMs = nowId
@@ -752,6 +1009,8 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
             val local = syncEngine.signOutToLocal()
             withContext(Dispatchers.IO) {
                 val snap = loadStudySnapshot(local.uid)
+                val books = _uiState.value.books.ifEmpty { bibleDb.getAllBooks() }
+                val planStats = loadReadingPlanStats(local.uid, books)
                 _uiState.update {
                     it.copy(
                         account = local,
@@ -759,6 +1018,7 @@ class BibliaViewModel(application: Application) : AndroidViewModel(application) 
                         highlights = snap.highlights,
                         notes = snap.notes,
                         studyVersePreviews = snap.previews,
+                        readingPlanStats = planStats,
                         syncStatus = syncEngine.currentStatus(),
                         snackbarMessage = "Sesión cerrada · Modo local activo",
                     )

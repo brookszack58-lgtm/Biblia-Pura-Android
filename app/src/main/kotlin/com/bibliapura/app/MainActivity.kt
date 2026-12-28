@@ -55,10 +55,13 @@ import com.bibliapura.app.ui.BibliaViewModel
 import com.bibliapura.app.ui.MainTab
 import com.bibliapura.app.ui.screens.AccountSyncScreen
 import com.bibliapura.app.ui.screens.BookChapterPickerSheet
+import com.bibliapura.app.ui.screens.CrossReferencesSheet
 import com.bibliapura.app.ui.screens.FastSearchScreen
 import com.bibliapura.app.ui.screens.LiveVoiceSheet
+import com.bibliapura.app.ui.screens.OriginalLanguageStudySheet
 import com.bibliapura.app.ui.screens.ReaderScreen
 import com.bibliapura.app.ui.screens.ReadingAppearanceSheet
+import com.bibliapura.app.ui.screens.ShareVerseCardSheet
 import com.bibliapura.app.ui.screens.StudyHubScreen
 import com.bibliapura.app.ui.screens.VerseActionSheet
 import com.bibliapura.app.ui.theme.BibliaPuraTheme
@@ -187,6 +190,13 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
                             onToggleDarkMode = { viewModel.toggleDarkMode() },
                             onPrevChapter = { viewModel.goToPreviousChapter() },
                             onNextChapter = { viewModel.goToNextChapter() },
+                            onToggleCurrentChapterRead = {
+                                val b = state.currentBook
+                                if (b != null) viewModel.toggleChapterRead(b.id, state.currentChapter)
+                            },
+                            onOpenDailyVerse = { bId, ch, v -> viewModel.openPassage(bId, ch, v) },
+                            onShareDailyVerseCard = { ref, txt -> viewModel.openShareCard(ref, txt) },
+                            onDismissDailyVerse = { viewModel.dismissDailyVerseBanner() },
                             onSelectVerse = { viewModel.selectVerseForActions(it) },
                             onReadChapterAloud = { viewModel.readCurrentChapterAloud() },
                             onStopSpeaking = { viewModel.stopSpeaking() },
@@ -205,6 +215,10 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
                         MainTab.STUDY -> StudyHubScreen(
                             state = state,
                             onOpenVerse = { bId, ch, v -> viewModel.openPassage(bId, ch, v) },
+                            onSelectReadingPlan = { viewModel.selectReadingPlan(it) },
+                            onToggleChapterRead = { bId, ch -> viewModel.toggleChapterRead(bId, ch) },
+                            onShuffleDailyVerse = { viewModel.shuffleDailyVerse() },
+                            onShareDailyVerseCard = { ref, txt -> viewModel.openShareCard(ref, txt) },
                             onRemoveFavorite = { bId, ch, v -> viewModel.toggleFavoriteByCoords(bId, ch, v) },
                             onDeleteNote = { viewModel.deleteNote(it) },
                         )
@@ -250,22 +264,66 @@ private fun BibliaPuraApp(viewModel: BibliaViewModel = viewModel()) {
 
         val selectedVerse = state.selectedVerseForActions
         if (selectedVerse != null) {
+            val bName = state.currentBook?.name.orEmpty()
             val existingNote = state.notes.firstOrNull { it.verseKey == selectedVerse.verseKey }
             VerseActionSheet(
                 verse = selectedVerse,
-                bookName = state.currentBook?.name ?: "",
+                bookName = bName,
                 isFavorite = state.favorites.containsKey(selectedVerse.verseKey),
                 currentHighlight = HighlightColor.fromKey(state.highlights[selectedVerse.verseKey]?.colorKey),
                 existingNoteText = existingNote?.content.orEmpty(),
                 existingNoteId = existingNote?.id,
+                crossRefCount = state.selectedVerseCrossRefCount,
                 onToggleFavorite = { viewModel.toggleFavorite(selectedVerse) },
                 onSelectHighlight = { viewModel.setHighlight(selectedVerse, it) },
                 onSaveNote = { content, id -> viewModel.saveNote(selectedVerse, content, id) },
+                onOpenCrossReferences = { viewModel.openCrossReferences(selectedVerse) },
+                onOpenOriginalStudy = { viewModel.openOriginalStudy(selectedVerse) },
+                onOpenShareCard = {
+                    viewModel.openShareCard("$bName ${selectedVerse.chapter}:${selectedVerse.verse}", selectedVerse.text)
+                },
                 onSpeakVerse = {
-                    val bName = state.currentBook?.name.orEmpty()
                     viewModel.speakPassage("$bName ${selectedVerse.chapter}:${selectedVerse.verse}. ${selectedVerse.text}")
                 },
                 onDismiss = { viewModel.selectVerseForActions(null) },
+            )
+        }
+
+        val crossRefVerse = state.crossRefVerse
+        if (crossRefVerse != null) {
+            CrossReferencesSheet(
+                sourceVerse = crossRefVerse,
+                sourceBookName = state.crossRefBookName,
+                crossReferences = state.crossReferences,
+                onOpenReference = { bId, ch, v -> viewModel.openPassage(bId, ch, v) },
+                onDismiss = { viewModel.closeCrossReferences() },
+            )
+        }
+
+        val origVerse = state.originalStudyVerse
+        if (origVerse != null) {
+            OriginalLanguageStudySheet(
+                verse = origVerse,
+                bookName = state.originalStudyBookName,
+                tokens = state.originalWordTokens,
+                fullTransliteration = state.originalTransliteration,
+                selectedWord = state.selectedOriginalWord,
+                lexiconMatches = state.lexiconEntriesForWord,
+                lexiconSearchQuery = state.lexiconSearchQuery,
+                lexiconSearchResults = state.lexiconSearchResults,
+                onSelectWord = { viewModel.selectOriginalWord(it) },
+                onLexiconSearchChange = { viewModel.onLexiconSearchChanged(it) },
+                onDismiss = { viewModel.closeOriginalStudy() },
+            )
+        }
+
+        val cardTarget = state.shareCardTarget
+        if (cardTarget != null) {
+            ShareVerseCardSheet(
+                target = cardTarget,
+                initialPalette = state.activePalette,
+                initialDarkStyle = state.isDarkMode,
+                onDismiss = { viewModel.closeShareCard() },
             )
         }
 

@@ -3,7 +3,10 @@ package com.bibliapura.app.data.db
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.bibliapura.app.domain.BibleQueryParser
+import com.bibliapura.app.domain.OriginalLanguageHelper
 import com.bibliapura.app.model.Book
+import com.bibliapura.app.model.CrossReferenceItem
+import com.bibliapura.app.model.LexiconEntry
 import com.bibliapura.app.model.OmittedNote
 import com.bibliapura.app.model.SearchResult
 import com.bibliapura.app.model.Verse
@@ -12,15 +15,18 @@ import java.io.FileOutputStream
 
 /**
  * Local offline accessor for the pre-packaged Critical Text Spanish Bible SQLite database
- * bundled in assets/biblia_pura.db (66 books, 1,189 chapters, 31,062 verses, excluding late
- * scribal interpolations). Builds the accent-insensitive FTS4 full-text index automatically
- * on first launch so the APK stays ultra-compact (~4.5 MB) while search stays < 5 ms offline.
+ * bundled in assets/biblia_pura.db (schema v3):
+ * - 66 books, 1,189 chapters, 31,062 Spanish Critical-Text verses (no late scribal additions)
+ * - 30,923 matched original Biblical Hebrew (WLC) & Critical Koine Greek (StatResGNT) verses
+ * - 193,243 curated offline cross-references across 29,300 verses
+ * - 14,197 Strong's Hebrew (8,674) & Greek (5,523) lexicon entries
+ * - Automatic first-launch FTS4 index for < 5 ms offline search
  */
 class BibleDatabaseHelper(private val context: Context) {
 
     companion object {
         private const val ASSET_DB_NAME = "biblia_pura.db"
-        private const val EXPECTED_SCHEMA_VERSION = "2"
+        private const val EXPECTED_SCHEMA_VERSION = "3"
     }
 
     @Volatile
@@ -136,10 +142,6 @@ class BibleDatabaseHelper(private val context: Context) {
         return result
     }
 
-    /**
-     * Exact maximum verse number per (bookId, chapter) across all 1,189 chapters,
-     * used to accurately split merged voice digits like "1 Juan 57" -> 5:7 or "Salmo 231" -> 23:1.
-     */
     fun getMaxVerseByBookChapter(): Map<Pair<Int, Int>, Int> {
         cachedMaxVerses?.let { return it }
         val map = HashMap<Pair<Int, Int>, Int>(1280)
@@ -151,7 +153,6 @@ class BibleDatabaseHelper(private val context: Context) {
                 map[cursor.getInt(0) to cursor.getInt(1)] = cursor.getInt(2)
             }
         }
-        // Also ensure omitted-note upper bounds count as valid references so users can jump to them and see the note
         openDatabase().rawQuery(
             "SELECT book_id, chapter, MAX(verse_end) FROM omitted_interpolations GROUP BY book_id, chapter",
             null,
@@ -173,7 +174,7 @@ class BibleDatabaseHelper(private val context: Context) {
     fun getChapterVerses(bookId: Int, chapter: Int): List<Verse> {
         val result = mutableListOf<Verse>()
         openDatabase().rawQuery(
-            "SELECT id, book_id, chapter, verse, text, footnote FROM verses WHERE book_id = ? AND chapter = ? ORDER BY verse ASC",
+            "SELECT id, book_id, chapter, verse, text, original_text, footnote FROM verses WHERE book_id = ? AND chapter = ? ORDER BY verse ASC",
             arrayOf(bookId.toString(), chapter.toString()),
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -184,7 +185,8 @@ class BibleDatabaseHelper(private val context: Context) {
                         chapter = cursor.getInt(2),
                         verse = cursor.getInt(3),
                         text = cursor.getString(4),
-                        footnote = if (cursor.isNull(5)) null else cursor.getString(5),
+                        originalText = if (cursor.isNull(5)) null else cursor.getString(5),
+                        footnote = if (cursor.isNull(6)) null else cursor.getString(6),
                     ),
                 )
             }
@@ -194,7 +196,7 @@ class BibleDatabaseHelper(private val context: Context) {
 
     fun getVerse(bookId: Int, chapter: Int, verse: Int): Verse? {
         openDatabase().rawQuery(
-            "SELECT id, book_id, chapter, verse, text, footnote FROM verses WHERE book_id = ? AND chapter = ? AND verse = ? LIMIT 1",
+            "SELECT id, book_id, chapter, verse, text, original_text, footnote FROM verses WHERE book_id = ? AND chapter = ? AND verse = ? LIMIT 1",
             arrayOf(bookId.toString(), chapter.toString(), verse.toString()),
         ).use { cursor ->
             if (cursor.moveToFirst()) {
@@ -204,7 +206,8 @@ class BibleDatabaseHelper(private val context: Context) {
                     chapter = cursor.getInt(2),
                     verse = cursor.getInt(3),
                     text = cursor.getString(4),
-                    footnote = if (cursor.isNull(5)) null else cursor.getString(5),
+                    originalText = if (cursor.isNull(5)) null else cursor.getString(5),
+                    footnote = if (cursor.isNull(6)) null else cursor.getString(6),
                 )
             }
         }
@@ -234,6 +237,138 @@ class BibleDatabaseHelper(private val context: Context) {
         }
         return result
     }
+
+    // region Offline Cross-References (193,243 curated links across all 66 books)
+
+    fun getCrossReferences(bookId: Int, chapter: Int, verse: Int): List<CrossReferenceItem> {
+        val fromRef = bookId * 1_000_000 + chapter * 1_000 + verse
+        val list = mutableListOf<CrossReferenceItem>()
+        openDatabase().rawQuery(
+            """
+            SELECT c.to_book, b.name, b.testament, c.to_ch, c.to_v, c.to_v_end, c.votes, v.text
+            FROM cross_references c
+            JOIN books b ON b.id = c.to_book
+            JOIN verses v ON v.book_id = c.to_book AND v.chapter = c.to_ch AND v.verse = c.to_v
+            WHERE c.from_ref = ?
+            ORDER BY c.votes DESC
+            LIMIT 10
+            """.trimIndent(),
+            arrayOf(fromRef.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    CrossReferenceItem(
+                        toBookId = c.getInt(0),
+                        toBookName = c.getString(1),
+                        toTestament = c.getString(2),
+                        toChapter = c.getInt(3),
+                        toVerseStart = c.getInt(4),
+                        toVerseEnd = c.getInt(5),
+                        votes = c.getInt(6),
+                        previewText = c.getString(7),
+                    ),
+                )
+            }
+        }
+        return list
+    }
+
+    // endregion
+
+    // region Offline Strong's Hebrew & Greek Lexicon (14,197 entries)
+
+    fun lookupLexiconForWord(surface: String, isHebrew: Boolean): List<LexiconEntry> {
+        val lang = if (isHebrew) "he" else "gr"
+        val candidates = OriginalLanguageHelper.candidateLookupKeys(surface, isHebrew)
+        if (candidates.isEmpty()) return emptyList()
+
+        val found = LinkedHashMap<String, LexiconEntry>()
+        val dbRef = openDatabase()
+
+        // 1. Exact stem matches in priority order
+        for (key in candidates) {
+            if (found.size >= 4) break
+            dbRef.rawQuery(
+                "SELECT code, lang, lemma, translit, gloss_es, definition FROM strongs_lexicon WHERE lang = ? AND lemma_norm = ? LIMIT 4",
+                arrayOf(lang, key),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val entry = cursorToLexicon(c)
+                    found.putIfAbsent(entry.code, entry)
+                }
+            }
+        }
+
+        // 2. Prefix fallback if no exact stem matched (useful for conjugated Hebrew/Greek verbs)
+        if (found.isEmpty()) {
+            val stem = candidates.lastOrNull()?.take(if (isHebrew) 3 else 4).orEmpty()
+            if (stem.length >= 2) {
+                dbRef.rawQuery(
+                    "SELECT code, lang, lemma, translit, gloss_es, definition FROM strongs_lexicon WHERE lang = ? AND lemma_norm LIKE ? ORDER BY LENGTH(lemma_norm) ASC LIMIT 4",
+                    arrayOf(lang, "$stem%"),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val entry = cursorToLexicon(c)
+                        found.putIfAbsent(entry.code, entry)
+                    }
+                }
+            }
+        }
+
+        return found.values.toList()
+    }
+
+    fun searchLexicon(rawQuery: String, langFilter: String? = null, limit: Int = 25): List<LexiconEntry> {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return emptyList()
+        val upper = q.uppercase()
+        val results = mutableListOf<LexiconEntry>()
+        val dbRef = openDatabase()
+
+        // Direct Strong's code lookup (e.g. "H430", "G26", "G3056")
+        if (Regex("^[HG]\\d{1,4}$").matches(upper)) {
+            dbRef.rawQuery(
+                "SELECT code, lang, lemma, translit, gloss_es, definition FROM strongs_lexicon WHERE code = ? LIMIT 1",
+                arrayOf(upper),
+            ).use { c ->
+                while (c.moveToNext()) results.add(cursorToLexicon(c))
+            }
+            if (results.isNotEmpty()) return results
+        }
+
+        val like = "%${q.lowercase()}%"
+        val sql = buildString {
+            append(
+                """
+                SELECT code, lang, lemma, translit, gloss_es, definition
+                FROM strongs_lexicon
+                WHERE (LOWER(code) LIKE ? OR LOWER(translit) LIKE ? OR LOWER(COALESCE(gloss_es, '')) LIKE ? OR LOWER(definition) LIKE ? OR lemma LIKE ?)
+                """.trimIndent(),
+            )
+            if (langFilter != null) append(" AND lang = ?")
+            append(" ORDER BY CASE WHEN gloss_es IS NOT NULL THEN 0 ELSE 1 END, LENGTH(code) ASC LIMIT ?")
+        }
+        val args = if (langFilter != null) {
+            arrayOf(like, like, like, like, "%$q%", langFilter, limit.toString())
+        } else {
+            arrayOf(like, like, like, like, "%$q%", limit.toString())
+        }
+        dbRef.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) results.add(cursorToLexicon(c))
+        }
+        return results
+    }
+
+    private fun cursorToLexicon(c: android.database.Cursor) = LexiconEntry(
+        code = c.getString(0),
+        lang = c.getString(1),
+        lemma = c.getString(2),
+        translit = c.getString(3),
+        glossEs = if (c.isNull(4)) null else c.getString(4),
+        definition = c.getString(5),
+    )
+
+    // endregion
 
     fun getOmittedNotes(bookId: Int, chapter: Int): List<OmittedNote> {
         val bookName = getBook(bookId)?.name ?: ""
@@ -288,11 +423,6 @@ class BibleDatabaseHelper(private val context: Context) {
         return result
     }
 
-    /**
-     * Sub-5ms accent-insensitive FTS4 full-text search across all 31,062 verses.
-     * Tries strict AND matching first; if a conversational multi-word phrase gets 0 exact hits,
-     * automatically falls back to ranked OR matching so live voice search always finds relevant verses.
-     */
     fun searchFullText(
         rawQuery: String,
         testamentFilter: String? = null,
@@ -306,14 +436,12 @@ class BibleDatabaseHelper(private val context: Context) {
             .take(8)
         if (tokens.isEmpty()) return emptyList()
 
-        // 1. Strict AND prefix match
         val strictMatch = tokens.joinToString(" ") { "${it.replace("\"", "")}*" }
         val strictResults = runFtsQuery(strictMatch, testamentFilter, limit)
         if (strictResults.isNotEmpty() || tokens.size == 1) {
             return strictResults
         }
 
-        // 2. Conversational OR fallback ranked by number of matched tokens
         val orMatch = tokens.joinToString(" OR ") { "${it.replace("\"", "")}*" }
         val candidates = runFtsQuery(orMatch, testamentFilter, (limit * 2).coerceAtMost(160))
         return candidates
